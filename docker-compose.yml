@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: ecto://postgres:postgres@postgres/venanzio_dev
+      SECRET_KEY_BASE: dev-only-secret-key-base-that-is-at-least-64-bytes-long-for-phoenix
+      PHX_HOST: localhost
+      PORT: "4000"
+      PHX_SERVER: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c "Xvfb :99 -screen 0 1280x720x24 &
+             export DISPLAY=:99 &&
+             openbox &
+             mix ecto.setup &&
+             mix phx.server"
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

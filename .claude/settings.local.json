@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(elixir --version)",
+      "Bash(mix --version)",
+      "Bash(mix phx.new --version)",
+      "Bash(mix:*)",
+      "Read(//private/tmp/**)",
+      "Bash(rm -rf venanzio_gen)",
+      "Bash(cp -r /tmp/venanzio_gen/* /Users/samuelemedici/Projects/venanzio/)",
+      "Bash(cp /tmp/venanzio_gen/.formatter.exs /tmp/venanzio_gen/.gitignore /Users/samuelemedici/Projects/venanzio/)",
+      "Bash(docker compose:*)"
+    ]
+  }
+}
