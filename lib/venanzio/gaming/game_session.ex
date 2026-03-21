@@ -178,6 +178,10 @@ defmodule Venanzio.Gaming.GameSession do
 
     Logger.info("GameSession session=#{state.session_id} running on display=#{display_str} game_port=#{inspect(game_port)}")
 
+    # Give the window a moment to appear, then maximize it
+    Process.sleep(500)
+    maximize_window(display_str, state.session_id, state.game_cmd, state.width, state.height)
+
     {:noreply, %{state | game_port: game_port}, {:continue, :start_pipeline}}
   end
 
@@ -315,6 +319,39 @@ defmodule Venanzio.Gaming.GameSession do
   end
 
   # --- Helpers ---
+
+  defp maximize_window(display_str, session_id, game_cmd, width, height) do
+    with xdotool when xdotool != nil <- System.find_executable("xdotool"),
+         xprop when xprop != nil <- System.find_executable("xprop") do
+      # Find the game window by class name
+      {wid_str, 0} =
+        System.cmd(xdotool, ["search", "--limit", "1", "--class", game_cmd],
+          env: [{"DISPLAY", display_str}]
+        )
+
+      wid = String.trim(wid_str)
+
+      if wid != "" do
+        # Remove window decorations via Motif WM hints
+        System.cmd(xprop, ["-id", wid, "-f", "_MOTIF_WM_HINTS", "32c", "-set", "_MOTIF_WM_HINTS", "2, 0, 0, 0, 0"],
+          env: [{"DISPLAY", display_str}]
+        )
+
+        Process.sleep(100)
+
+        # Resize and move to fill the screen
+        System.cmd(xdotool, ["windowsize", wid, to_string(width), to_string(height), "windowmove", wid, "0", "0"],
+          env: [{"DISPLAY", display_str}]
+        )
+
+        Logger.debug("GameSession session=#{session_id} window #{wid} maximized to #{width}x#{height}")
+      else
+        Logger.debug("GameSession session=#{session_id} no visible window found to maximize")
+      end
+    else
+      _ -> Logger.debug("GameSession session=#{session_id} xdotool/xprop not found, skipping maximize")
+    end
+  end
 
   defp via(session_id) do
     {:via, Registry, {Venanzio.SessionRegistry, session_id}}
