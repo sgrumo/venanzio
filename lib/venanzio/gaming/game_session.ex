@@ -3,7 +3,25 @@ defmodule Venanzio.Gaming.GameSession do
 
   require Logger
 
-  defstruct [:session_id, :display, :xvfb_port, :game_port, :game_cmd, :status]
+  @frame_interval_ms 33
+  @default_width 1280
+  @default_height 720
+  @default_bitrate 3_000_000
+
+  defstruct [
+    :session_id,
+    :display,
+    :xvfb_port,
+    :game_port,
+    :game_cmd,
+    :status,
+    :encoder,
+    :sink_pid,
+    :width,
+    :height,
+    :tick_ref,
+    :frame_count
+  ]
 
   @type t :: %__MODULE__{
           session_id: String.t(),
@@ -11,7 +29,13 @@ defmodule Venanzio.Gaming.GameSession do
           xvfb_port: port() | nil,
           game_port: port() | nil,
           game_cmd: String.t(),
-          status: :starting | :running | :stopping
+          status: :starting | :running | :stopping,
+          encoder: reference() | nil,
+          sink_pid: pid() | nil,
+          width: pos_integer(),
+          height: pos_integer(),
+          tick_ref: reference() | nil,
+          frame_count: non_neg_integer()
         }
 
   # --- Client API ---
@@ -65,8 +89,11 @@ defmodule Venanzio.Gaming.GameSession do
   def init(attrs) do
     session_id = Map.fetch!(attrs, :session_id)
     game_cmd = Map.get(attrs, :game, "xterm")
+    sink_pid = Map.get(attrs, :sink_pid)
+    width = Map.get(attrs, :width, @default_width)
+    height = Map.get(attrs, :height, @default_height)
 
-    Logger.info("GameSession init session=#{session_id} game=#{game_cmd}")
+    Logger.info("GameSession init session=#{session_id} game=#{game_cmd} size=#{width}x#{height} sink=#{inspect(sink_pid)}")
     Process.flag(:trap_exit, true)
 
     case Venanzio.Gaming.DisplayManager.allocate() do
@@ -77,7 +104,11 @@ defmodule Venanzio.Gaming.GameSession do
           session_id: session_id,
           display: display,
           game_cmd: game_cmd,
-          status: :starting
+          status: :starting,
+          sink_pid: sink_pid,
+          width: width,
+          height: height,
+          frame_count: 0
         }
 
         {:ok, state, {:continue, :start_xvfb}}
@@ -93,7 +124,7 @@ defmodule Venanzio.Gaming.GameSession do
     xvfb_port =
       Port.open(
         {:spawn_executable, xvfb_path},
-        [:binary, :exit_status, args: [display_str, "-screen", "0", "1280x720x24"]]
+        [:binary, :exit_status, args: [display_str, "-screen", "0", "#{state.width}x#{state.height}x24"]]
       )
 
     Logger.debug("GameSession session=#{state.session_id} Xvfb port=#{inspect(xvfb_port)}, waiting 100ms for socket")
@@ -118,13 +149,66 @@ defmodule Venanzio.Gaming.GameSession do
 
     Logger.info("GameSession session=#{state.session_id} running on display=#{display_str} game_port=#{inspect(game_port)}")
 
-    {:noreply, %{state | game_port: game_port, status: :running}}
+    {:noreply, %{state | game_port: game_port}, {:continue, :start_pipeline}}
+  end
+
+  @impl true
+  def handle_continue(:start_pipeline, state) do
+    nif = Venanzio.NIF.impl()
+    Logger.debug("GameSession session=#{state.session_id} creating encoder via #{inspect(nif)} size=#{state.width}x#{state.height}")
+
+    case nif.new_encoder(state.width, state.height, @default_bitrate) do
+      {:ok, encoder} ->
+        Logger.info("GameSession session=#{state.session_id} pipeline started, scheduling first tick")
+        ref = schedule_tick()
+        {:noreply, %{state | encoder: encoder, tick_ref: ref, status: :running}}
+
+      {:error, reason} ->
+        Logger.error("GameSession session=#{state.session_id} encoder creation failed: #{inspect(reason)}")
+        {:stop, {:encoder_failed, reason}, state}
+    end
   end
 
   @impl true
   def handle_call(:get_state, _from, state), do: {:reply, state, state}
 
   @impl true
+  def handle_info(:tick, %{status: :running} = state) do
+    start_time = System.monotonic_time(:microsecond)
+    nif = Venanzio.NIF.impl()
+
+    state =
+      with {:ok, frame} <- nif.capture_frame(state.display, state.width, state.height),
+           {:ok, nals} <- nif.encode_frame(state.encoder, frame) do
+        elapsed_us = System.monotonic_time(:microsecond) - start_time
+        frame_count = state.frame_count + 1
+
+        Logger.debug(
+          "GameSession session=#{state.session_id} tick frame=#{frame_count} " <>
+            "capture+encode=#{elapsed_us}us nals=#{length(nals)}"
+        )
+
+        if state.sink_pid do
+          send(state.sink_pid, {:nal_units, nals, System.monotonic_time(:millisecond)})
+        end
+
+        %{state | frame_count: frame_count}
+      else
+        {:error, reason} ->
+          Logger.warning("GameSession session=#{state.session_id} tick failed: #{inspect(reason)}")
+          state
+      end
+
+    ref = schedule_tick()
+    {:noreply, %{state | tick_ref: ref}}
+  end
+
+  def handle_info(:tick, state) do
+    # Not running — skip tick, don't reschedule
+    Logger.debug("GameSession session=#{state.session_id} tick skipped (status=#{state.status})")
+    {:noreply, state}
+  end
+
   def handle_info({port, {:exit_status, code}}, %{xvfb_port: port} = state) do
     Logger.warning("GameSession session=#{state.session_id} Xvfb exited code=#{code}")
     {:stop, {:xvfb_crashed, code}, %{state | xvfb_port: nil, status: :stopping}}
@@ -148,7 +232,7 @@ defmodule Venanzio.Gaming.GameSession do
 
   @impl true
   def terminate(reason, state) do
-    Logger.info("GameSession session=#{state.session_id} terminating reason=#{inspect(reason)}")
+    Logger.info("GameSession session=#{state.session_id} terminating reason=#{inspect(reason)} frames_produced=#{state.frame_count}")
 
     Logger.debug("GameSession session=#{state.session_id} killing game port=#{inspect(state.game_port)}")
     kill_port(state.game_port)
@@ -166,6 +250,10 @@ defmodule Venanzio.Gaming.GameSession do
 
   defp via(session_id) do
     {:via, Registry, {Venanzio.SessionRegistry, session_id}}
+  end
+
+  defp schedule_tick do
+    Process.send_after(self(), :tick, @frame_interval_ms)
   end
 
   defp kill_port(nil), do: :ok
