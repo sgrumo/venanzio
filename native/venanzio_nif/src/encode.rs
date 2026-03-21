@@ -26,7 +26,8 @@ fn new_encoder(width: u32, height: u32, bitrate: u32) -> NifResult<(rustler::Ato
     let config = EncoderConfig::new()
         .max_frame_rate(30.0)
         .rate_control_mode(openh264::encoder::RateControlMode::Bitrate)
-        .set_bitrate_bps(bitrate);
+        .set_bitrate_bps(bitrate)
+        .enable_skip_frame(false);
 
     let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| {
         Error::Term(Box::new(format!("Failed to create encoder: {}", e)))

@@ -147,8 +147,24 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   @impl true
   def handle_info({:nal_units, nals, _timestamp}, state) do
     if state.connection_state in [:connected, :completed] do
-      Logger.debug("WebRTCBridge session=#{state.session_id} sending #{length(nals)} NALs via RTP seq=#{state.seq_num}")
-      state = send_nals(nals, state)
+      # OpenH264 may return concatenated Annex B NAL units per layer.
+      # Split on start codes and strip them for RTP packetization.
+      raw_nals =
+        nals
+        |> Enum.map(fn nal -> if is_list(nal), do: :erlang.list_to_binary(nal), else: nal end)
+        |> Enum.flat_map(&split_annex_b_nals/1)
+        |> Enum.reject(fn nal -> byte_size(nal) == 0 end)
+
+      state =
+        if raw_nals != [] do
+          sizes = Enum.map(raw_nals, &byte_size/1)
+          headers = Enum.map(raw_nals, fn nal -> Base.encode16(binary_part(nal, 0, min(byte_size(nal), 6))) end)
+          Logger.debug("WebRTCBridge session=#{state.session_id} sending #{length(raw_nals)} NALs via RTP seq=#{state.seq_num} sizes=#{inspect(sizes)} headers=#{inspect(headers)}")
+          send_nals(raw_nals, state)
+        else
+          state
+        end
+
       {:noreply, state}
     else
       Logger.debug("WebRTCBridge session=#{state.session_id} dropping NALs (state=#{state.connection_state})")
@@ -249,17 +265,26 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   end
 
   defp send_nals(nals, state) do
-    Enum.reduce(nals, state, fn nal, acc ->
-      # Rust NIF returns Vec<u8> as a list of integers — convert to binary
-      nal_binary = if is_list(nal), do: :erlang.list_to_binary(nal), else: nal
+    alias Venanzio.Gaming.H264Payloader
 
+    # Packetize each NAL (FU-A fragmentation for large NALs)
+    # Result: list of {rtp_payload, is_last_packet_of_frame}
+    all_packets =
+      nals
+      |> Enum.flat_map(fn nal -> H264Payloader.packetize(nal) end)
+
+    last_idx = length(all_packets) - 1
+
+    all_packets
+    |> Enum.with_index()
+    |> Enum.reduce(state, fn {payload, idx}, acc ->
       packet =
-        ExRTP.Packet.new(nal_binary,
+        ExRTP.Packet.new(payload,
           payload_type: 96,
           sequence_number: acc.seq_num,
           timestamp: acc.timestamp,
           ssrc: acc.ssrc,
-          marker: true
+          marker: idx == last_idx
         )
 
       PeerConnection.send_rtp(acc.pc, acc.track.id, packet)
@@ -267,6 +292,15 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       %{acc | seq_num: rem(acc.seq_num + 1, 0x10000)}
     end)
     |> then(fn acc -> %{acc | timestamp: acc.timestamp + @ticks_per_frame} end)
+  end
+
+  # Split an Annex B bitstream (with 00 00 00 01 or 00 00 01 start codes)
+  # into individual NAL units without start codes.
+  defp split_annex_b_nals(data) do
+    # Split on 3-byte or 4-byte start codes
+    data
+    |> :binary.split([<<0, 0, 0, 1>>, <<0, 0, 1>>], [:global])
+    |> Enum.reject(fn part -> byte_size(part) == 0 end)
   end
 
   # In Docker on macOS, the container's internal IP (172.x.x.x) isn't reachable
