@@ -25,7 +25,8 @@ config :venanzio, VenanzioWeb.Endpoint,
     formats: [json: VenanzioWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: Venanzio.PubSub
+  pubsub_server: Venanzio.PubSub,
+  live_view: [signing_salt: "GJ7nwcA7ruDzCQFB"]
 
 # Configure Elixir's Logger
 config :logger, :default_formatter,

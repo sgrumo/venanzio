@@ -1,7 +1,7 @@
-.PHONY: up down dev-api setup test lint dialyzer check fmt
+.PHONY: up down dev-api stop-api dev-docker setup test lint dialyzer check fmt
 
 up:
-	docker compose up -d
+	docker compose up -d postgres
 
 down:
 	docker compose down
@@ -11,7 +11,13 @@ setup: up
 	mix ecto.setup
 
 dev-api: up
-	mix phx.server
+	elixir --erl "-detached" -S mix phx.server
+
+dev-docker: stop-api
+	docker compose up app -d
+
+stop-api:
+	-pkill -f "beam.smp.*phx.server" 2>/dev/null || true
 
 test:
 	mix test

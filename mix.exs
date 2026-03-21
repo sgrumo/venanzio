@@ -61,7 +61,9 @@ defmodule Venanzio.MixProject do
       {:excoveralls, "~> 0.18", only: :test},
       {:ex_machina, "~> 2.8", only: :test},
       {:rustler, "~> 0.36"},
-      {:ex_webrtc, "~> 0.9"}
+      {:ex_webrtc, "~> 0.9"},
+      {:phoenix_live_view, "~> 1.0"},
+      {:phoenix_live_dashboard, "~> 0.8"}
     ]
   end
 

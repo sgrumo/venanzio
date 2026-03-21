@@ -22,7 +22,14 @@
       "WebSearch",
       "WebFetch(domain:docs.rs)",
       "Bash(curl -s http://localhost:4000/index.html)",
-      "Bash(curl -s http://localhost:4000/js/app.js)"
+      "Bash(curl -s http://localhost:4000/js/app.js)",
+      "Bash(curl:*)",
+      "Bash(pkill -f \"beam.smp.*phx.server\")",
+      "Bash(MIX_ENV=dev mix run -e 'IO.inspect VenanzioWeb.Router.__routes__\\(\\) |> Enum.map\\(& &1.path\\)')",
+      "Bash(pkill -f beam.smp.*phx.server)",
+      "Bash(MIX_ENV=dev mix run -e \":*)",
+      "Bash(pkill -f \"beam.smp\")",
+      "Bash(pkill -9 -f \"beam.smp\")"
     ]
   }
 }
