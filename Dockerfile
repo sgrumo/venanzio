@@ -50,6 +50,10 @@ RUN mix compile
 # Add /usr/games to PATH so neverball etc. are available
 ENV PATH="/usr/games:${PATH}"
 
+# Configure neverball to run at 1280x720 fullscreen
+RUN mkdir -p /root/.neverball && \
+    printf "fullscreen  1\nwidth       1280\nheight      720\n" > /root/.neverball/neverballrc
+
 EXPOSE 4000
 
 CMD ["mix", "phx.server"]
