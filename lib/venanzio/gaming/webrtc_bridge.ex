@@ -1,0 +1,233 @@
+defmodule Venanzio.Gaming.WebRTCBridge do
+  use GenServer
+
+  require Logger
+
+  alias ExWebRTC.ICECandidate
+  alias ExWebRTC.MediaStreamTrack
+  alias ExWebRTC.PeerConnection
+  alias ExWebRTC.SessionDescription
+
+  @rtp_clock_rate 90_000
+  @frames_per_second 30
+  @ticks_per_frame div(@rtp_clock_rate, @frames_per_second)
+
+  defstruct [
+    :session_id,
+    :pc,
+    :track,
+    :notify_pid,
+    :seq_num,
+    :timestamp,
+    :ssrc,
+    :connection_state
+  ]
+
+  @type t :: %__MODULE__{
+          session_id: String.t(),
+          pc: pid() | nil,
+          track: MediaStreamTrack.t() | nil,
+          notify_pid: pid() | nil,
+          seq_num: non_neg_integer(),
+          timestamp: non_neg_integer(),
+          ssrc: non_neg_integer(),
+          connection_state: atom()
+        }
+
+  # --- Client API ---
+
+  @spec start_link(map()) :: GenServer.on_start()
+  def start_link(attrs) do
+    GenServer.start_link(__MODULE__, attrs)
+  end
+
+  @spec set_remote_description(pid(), map()) :: {:ok, map()} | {:error, term()}
+  def set_remote_description(bridge, sdp_json) do
+    GenServer.call(bridge, {:set_remote_description, sdp_json})
+  end
+
+  @spec add_ice_candidate(pid(), map()) :: :ok | {:error, term()}
+  def add_ice_candidate(bridge, candidate_json) do
+    GenServer.call(bridge, {:add_ice_candidate, candidate_json})
+  end
+
+  @spec get_local_description(pid()) :: {:ok, map()} | {:error, term()}
+  def get_local_description(bridge) do
+    GenServer.call(bridge, :get_local_description)
+  end
+
+  # --- Server Callbacks ---
+
+  @impl true
+  def init(attrs) do
+    session_id = Map.fetch!(attrs, :session_id)
+    notify_pid = Map.get(attrs, :notify_pid)
+
+    Logger.info("WebRTCBridge init session=#{session_id}")
+
+    {:ok, pc} = PeerConnection.start_link(controlling_process: self())
+    Logger.debug("WebRTCBridge session=#{session_id} PeerConnection started pid=#{inspect(pc)}")
+
+    track = MediaStreamTrack.new(:video)
+    {:ok, _sender} = PeerConnection.add_track(pc, track)
+    Logger.debug("WebRTCBridge session=#{session_id} video track added id=#{track.id}")
+
+    ssrc = :rand.uniform(0xFFFFFFFF)
+
+    state = %__MODULE__{
+      session_id: session_id,
+      pc: pc,
+      track: track,
+      notify_pid: notify_pid,
+      seq_num: 0,
+      timestamp: 0,
+      ssrc: ssrc,
+      connection_state: :new
+    }
+
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call({:set_remote_description, sdp_json}, _from, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} set_remote_description type=#{sdp_json["type"]}")
+
+    desc = SessionDescription.from_json(sdp_json)
+
+    case PeerConnection.set_remote_description(state.pc, desc) do
+      :ok ->
+        {:ok, answer} = PeerConnection.create_answer(state.pc)
+        :ok = PeerConnection.set_local_description(state.pc, answer)
+
+        answer_json = SessionDescription.to_json(answer)
+        Logger.debug("WebRTCBridge session=#{state.session_id} answer created")
+
+        {:reply, {:ok, answer_json}, state}
+
+      {:error, reason} = error ->
+        Logger.warning("WebRTCBridge session=#{state.session_id} set_remote_description failed: #{inspect(reason)}")
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call({:add_ice_candidate, candidate_json}, _from, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} add_ice_candidate")
+
+    candidate = ICECandidate.from_json(candidate_json)
+
+    case PeerConnection.add_ice_candidate(state.pc, candidate) do
+      :ok ->
+        {:reply, :ok, state}
+
+      {:error, reason} = error ->
+        Logger.warning("WebRTCBridge session=#{state.session_id} add_ice_candidate failed: #{inspect(reason)}")
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call(:get_local_description, _from, state) do
+    transceivers = PeerConnection.get_transceivers(state.pc)
+    Logger.debug("WebRTCBridge session=#{state.session_id} get_local_description transceivers=#{length(transceivers)}")
+
+    {:reply, {:ok, %{track_id: state.track.id, connection_state: state.connection_state}}, state}
+  end
+
+  @impl true
+  def handle_info({:nal_units, nals, _timestamp}, state) do
+    if state.connection_state == :connected do
+      state = send_nals(nals, state)
+      {:noreply, state}
+    else
+      Logger.debug("WebRTCBridge session=#{state.session_id} dropping NALs (state=#{state.connection_state})")
+      {:noreply, state}
+    end
+  end
+
+  # ex_webrtc messages
+  def handle_info({:ex_webrtc, _pc, {:connection_state_change, new_state}}, state) do
+    Logger.info("WebRTCBridge session=#{state.session_id} connection_state=#{new_state}")
+    {:noreply, %{state | connection_state: new_state}}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:ice_candidate, candidate}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} local ICE candidate generated")
+
+    if state.notify_pid do
+      candidate_json = ICECandidate.to_json(candidate)
+      send(state.notify_pid, {:ice_candidate, state.session_id, candidate_json})
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:ice_gathering_state_change, new_state}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} ice_gathering_state=#{new_state}")
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:ice_connection_state_change, new_state}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} ice_connection_state=#{new_state}")
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:signaling_state_change, new_state}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} signaling_state=#{new_state}")
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:dtls_transport_state_change, new_state}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} dtls_state=#{new_state}")
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, :negotiation_needed}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} negotiation_needed")
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, {:rtcp, _packets}}, state) do
+    # RTCP feedback (NACK, PLI, SR/RR) — log at debug, future: handle PLI for keyframe
+    {:noreply, state}
+  end
+
+  def handle_info({:ex_webrtc, _pc, msg}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} unhandled ex_webrtc: #{inspect(msg)}")
+    {:noreply, state}
+  end
+
+  def handle_info(msg, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} unexpected message: #{inspect(msg)}")
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(reason, state) do
+    Logger.info("WebRTCBridge session=#{state.session_id} terminating reason=#{inspect(reason)}")
+
+    if state.pc && Process.alive?(state.pc) do
+      PeerConnection.close(state.pc)
+    end
+
+    :ok
+  end
+
+  # --- Internal ---
+
+  defp send_nals(nals, state) do
+    Enum.reduce(nals, state, fn nal, acc ->
+      packet =
+        ExRTP.Packet.new(nal,
+          payload_type: 96,
+          sequence_number: acc.seq_num,
+          timestamp: acc.timestamp,
+          ssrc: acc.ssrc,
+          marker: true
+        )
+
+      PeerConnection.send_rtp(acc.pc, acc.track.id, packet)
+
+      %{acc | seq_num: rem(acc.seq_num + 1, 0x10000)}
+    end)
+    |> then(fn acc -> %{acc | timestamp: acc.timestamp + @ticks_per_frame} end)
+  end
+end

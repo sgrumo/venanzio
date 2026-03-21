@@ -60,7 +60,8 @@ defmodule Venanzio.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:excoveralls, "~> 0.18", only: :test},
       {:ex_machina, "~> 2.8", only: :test},
-      {:rustler, "~> 0.36"}
+      {:rustler, "~> 0.36"},
+      {:ex_webrtc, "~> 0.9"}
     ]
   end
 
