@@ -11,7 +11,11 @@ config :venanzio,
   ecto_repos: [Venanzio.Repo],
   generators: [timestamp_type: :utc_datetime, binary_id: true],
   token_verifier: Venanzio.Auth.Token,
-  nif_module: Venanzio.NIF.Stub
+  nif_module: Venanzio.NIF.Stub,
+  max_sessions_per_user: 1,
+  max_sessions_per_node: 50,
+  session_idle_timeout_ms: 300_000,
+  session_disconnect_grace_ms: 30_000
 
 # Configure the endpoint
 config :venanzio, VenanzioWeb.Endpoint,

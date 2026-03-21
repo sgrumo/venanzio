@@ -9,16 +9,20 @@ defmodule VenanzioWeb.SessionChannel do
 
   @impl true
   @spec join(String.t(), map(), Phoenix.Socket.t()) ::
-          {:ok, Phoenix.Socket.t()} | {:error, map()}
+          {:ok, Phoenix.Socket.t()}
   def join("session:" <> session_id, params, socket) do
     game = Map.get(params, "game", "xterm")
-    Logger.info("SessionChannel join session=#{session_id} user=#{socket.assigns.user_id} game=#{game}")
+
+    Logger.info(
+      "SessionChannel join session=#{session_id} user=#{socket.assigns.user_id} game=#{game}"
+    )
 
     socket =
       socket
       |> assign(:session_id, session_id)
       |> assign(:game, game)
       |> assign(:bridge, nil)
+      |> assign(:sink_generation, 0)
 
     {:ok, socket}
   end
@@ -41,7 +45,10 @@ defmodule VenanzioWeb.SessionChannel do
         {:reply, {:ok, %{sdp: answer_json}}, socket}
 
       {:error, reason} ->
-        Logger.warning("SessionChannel session=#{session_id} sdp_offer failed: #{inspect(reason)}")
+        Logger.warning(
+          "SessionChannel session=#{session_id} sdp_offer failed: #{inspect(reason)}"
+        )
+
         {:reply, {:error, %{reason: "sdp_failed"}}, socket}
     end
   end
@@ -50,9 +57,10 @@ defmodule VenanzioWeb.SessionChannel do
     session_id = socket.assigns.session_id
     Logger.debug("SessionChannel session=#{session_id} received ice_candidate")
 
-    if bridge = socket.assigns.bridge do
-      WebRTCBridge.add_ice_candidate(bridge, candidate)
-    end
+    _result =
+      if bridge = socket.assigns.bridge do
+        WebRTCBridge.add_ice_candidate(bridge, candidate)
+      end
 
     {:noreply, socket}
   end
@@ -74,13 +82,19 @@ defmodule VenanzioWeb.SessionChannel do
 
   @impl true
   def handle_info({:ice_candidate, _session_id, candidate_json}, socket) do
-    Logger.debug("SessionChannel session=#{socket.assigns.session_id} pushing server ice_candidate")
+    Logger.debug(
+      "SessionChannel session=#{socket.assigns.session_id} pushing server ice_candidate"
+    )
+
     push(socket, "ice_candidate", %{candidate: candidate_json})
     {:noreply, socket}
   end
 
   def handle_info(msg, socket) do
-    Logger.debug("SessionChannel session=#{socket.assigns.session_id} unexpected: #{inspect(msg)}")
+    Logger.debug(
+      "SessionChannel session=#{socket.assigns.session_id} unexpected: #{inspect(msg)}"
+    )
+
     {:noreply, socket}
   end
 
@@ -93,11 +107,14 @@ defmodule VenanzioWeb.SessionChannel do
       if Process.alive?(bridge), do: GenServer.stop(bridge)
     end
 
-    # Only stop the game session if this is a real disconnect (not a rejoin)
-    # The session will be cleaned up by idle timeout in Phase 7
-    if session_id && reason == {:shutdown, :closed} do
-      Gaming.stop_session(session_id)
-    end
+    # Start disconnect grace period instead of immediate kill.
+    # If the client reconnects before the grace period expires,
+    # set_sink_pid will increment the generation and cancel the timeout.
+    _result =
+      if session_id do
+        sink_generation = socket.assigns[:sink_generation] || 0
+        GameSession.disconnect(session_id, sink_generation)
+      end
 
     :ok
   end
@@ -110,6 +127,7 @@ defmodule VenanzioWeb.SessionChannel do
     else
       session_id = socket.assigns.session_id
       game = socket.assigns.game
+      user_id = socket.assigns.user_id
 
       # Start WebRTC bridge (notify_pid = this channel process)
       {:ok, bridge} =
@@ -119,17 +137,32 @@ defmodule VenanzioWeb.SessionChannel do
         })
 
       # Start game session with bridge as video sink
-      case Gaming.start_session(%{session_id: session_id, game: game, sink_pid: bridge}) do
-        {:ok, _pid} ->
-          Logger.info("SessionChannel session=#{session_id} session started")
+      {socket, _result} =
+        case Gaming.start_session(%{
+               session_id: session_id,
+               game: game,
+               sink_pid: bridge,
+               user_id: user_id
+             }) do
+          {:ok, _pid} ->
+            Logger.info("SessionChannel session=#{session_id} session started")
+            {socket, :ok}
 
-        {:error, :conflict} ->
-          Logger.info("SessionChannel session=#{session_id} session exists, updating sink")
-          GameSession.set_sink_pid(session_id, bridge)
+          {:error, :conflict} ->
+            Logger.info("SessionChannel session=#{session_id} session exists, updating sink")
 
-        {:error, reason} ->
-          Logger.error("SessionChannel session=#{session_id} session start failed: #{inspect(reason)}")
-      end
+            case GameSession.set_sink_pid(session_id, bridge) do
+              {:ok, gen} -> {assign(socket, :sink_generation, gen), :ok}
+              {:error, _} = err -> {socket, err}
+            end
+
+          {:error, reason} ->
+            Logger.error(
+              "SessionChannel session=#{session_id} session start failed: #{inspect(reason)}"
+            )
+
+            {socket, {:error, reason}}
+        end
 
       assign(socket, :bridge, bridge)
     end

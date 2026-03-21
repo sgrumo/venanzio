@@ -5,6 +5,7 @@ defmodule Venanzio.Errors do
           | :forbidden
           | :not_found
           | :conflict
+          | :too_many_requests
           | :unprocessable_entity
           | :internal_server_error
 

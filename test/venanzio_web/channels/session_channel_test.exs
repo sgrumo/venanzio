@@ -119,7 +119,13 @@ defmodule VenanzioWeb.SessionChannelTest do
         subscribe_and_join(socket, "session:#{session_id}", %{"game" => "sleep"})
 
       push(channel_socket, "input", %{"type" => "mousemove", "x" => 640, "y" => 360})
-      push(channel_socket, "input", %{"type" => "mousedown", "x" => 640, "y" => 360, "button" => 1})
+
+      push(channel_socket, "input", %{
+        "type" => "mousedown",
+        "x" => 640,
+        "y" => 360,
+        "button" => 1
+      })
 
       Process.sleep(50)
       {:ok, state} = Gaming.get_session(session_id)

@@ -1,4 +1,4 @@
-.PHONY: up down dev-api setup test
+.PHONY: up down dev-api setup test lint dialyzer check fmt
 
 up:
 	docker compose up -d
@@ -15,3 +15,19 @@ dev-api: up
 
 test:
 	mix test
+
+fmt:
+	mix format
+
+lint:
+	mix credo --strict
+
+dialyzer:
+	mix dialyzer
+
+check:
+	mix compile --warnings-as-errors
+	mix format --check-formatted
+	mix credo --strict
+	mix test
+	mix dialyzer

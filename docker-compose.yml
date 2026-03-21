@@ -32,5 +32,23 @@ services:
       timeout: 5s
       retries: 10
 
+  coturn:
+    image: coturn/coturn:latest
+    profiles:
+      - turn
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+    command: >
+      turnserver
+      --listening-port=3478
+      --realm=venanzio.local
+      --user=venanzio:venanzio
+      --lt-cred-mech
+      --fingerprint
+      --no-tls
+      --no-dtls
+      --log-file=stdout
+
 volumes:
   pgdata:

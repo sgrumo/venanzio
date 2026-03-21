@@ -2,6 +2,7 @@ defmodule VenanzioWeb.Telemetry do
   use Supervisor
   import Telemetry.Metrics
 
+  @spec start_link(term()) :: Supervisor.on_start()
   def start_link(arg) do
     Supervisor.start_link(__MODULE__, arg, name: __MODULE__)
   end
@@ -19,6 +20,7 @@ defmodule VenanzioWeb.Telemetry do
     Supervisor.init(children, strategy: :one_for_one)
   end
 
+  @spec metrics() :: [Telemetry.Metrics.t()]
   def metrics do
     [
       # Phoenix Metrics
@@ -75,6 +77,27 @@ defmodule VenanzioWeb.Telemetry do
           "The time the connection spent waiting before being checked out for the query"
       ),
 
+      # Gaming Metrics
+      counter("venanzio.session.start.system_time",
+        description: "Number of game sessions started"
+      ),
+      counter("venanzio.session.stop.duration",
+        description: "Number of game sessions stopped"
+      ),
+      summary("venanzio.frame.capture.duration",
+        unit: :microsecond,
+        description: "Frame capture duration in microseconds"
+      ),
+      summary("venanzio.frame.encode.duration",
+        unit: :microsecond,
+        description: "Frame encode duration in microseconds"
+      ),
+      counter("venanzio.frame.drop.count",
+        description: "Number of dropped frames",
+        event_name: [:venanzio, :frame, :drop],
+        measurement: fn _measurements -> 1 end
+      ),
+
       # VM Metrics
       summary("vm.memory.total", unit: {:byte, :kilobyte}),
       summary("vm.total_run_queue_lengths.total"),
@@ -85,9 +108,24 @@ defmodule VenanzioWeb.Telemetry do
 
   defp periodic_measurements do
     [
-      # A module, function and arguments to be invoked periodically.
-      # This function must call :telemetry.execute/3 and a metric must be added above.
-      # {VenanzioWeb, :count_users, []}
+      {__MODULE__, :count_active_sessions, []}
     ]
+  end
+
+  @spec count_active_sessions() :: :ok
+  def count_active_sessions do
+    case Process.whereis(Venanzio.SessionSupervisor) do
+      nil ->
+        :ok
+
+      _pid ->
+        %{active: count} = DynamicSupervisor.count_children(Venanzio.SessionSupervisor)
+
+        :telemetry.execute(
+          [:venanzio, :sessions, :active],
+          %{count: count},
+          %{}
+        )
+    end
   end
 end

@@ -11,8 +11,7 @@ defmodule VenanzioWeb.Endpoint do
     same_site: "Lax"
   ]
 
-  socket "/socket", VenanzioWeb.UserSocket,
-    websocket: true
+  socket "/socket", VenanzioWeb.UserSocket, websocket: true
 
   # Serve at "/" the static files from "priv/static" directory.
   #

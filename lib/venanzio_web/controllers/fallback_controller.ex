@@ -7,6 +7,7 @@ defmodule VenanzioWeb.FallbackController do
     forbidden: 403,
     not_found: 404,
     conflict: 409,
+    too_many_requests: 429,
     unprocessable_entity: 422,
     internal_server_error: 500
   }

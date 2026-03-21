@@ -78,7 +78,10 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
     track = MediaStreamTrack.new(:video)
     {:ok, sender} = PeerConnection.add_track(pc, track)
-    Logger.debug("WebRTCBridge session=#{session_id} video track added id=#{track.id} sender=#{sender.id}")
+
+    Logger.debug(
+      "WebRTCBridge session=#{session_id} video track added id=#{track.id} sender=#{sender.id}"
+    )
 
     ssrc = :rand.uniform(0xFFFFFFFF)
 
@@ -99,7 +102,9 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
   @impl true
   def handle_call({:set_remote_description, sdp_json}, _from, state) do
-    Logger.debug("WebRTCBridge session=#{state.session_id} set_remote_description type=#{sdp_json["type"]}")
+    Logger.debug(
+      "WebRTCBridge session=#{state.session_id} set_remote_description type=#{sdp_json["type"]}"
+    )
 
     desc = SessionDescription.from_json(sdp_json)
 
@@ -109,7 +114,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         :ok = PeerConnection.set_local_description(state.pc, answer)
 
         # Select H264 codec for sending
-        select_h264_codec(state.pc, state.sender_id, state.session_id)
+        _codec = select_h264_codec(state.pc, state.sender_id, state.session_id)
 
         answer_json = SessionDescription.to_json(answer)
         Logger.debug("WebRTCBridge session=#{state.session_id} answer created")
@@ -117,7 +122,10 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         {:reply, {:ok, answer_json}, state}
 
       {:error, reason} = error ->
-        Logger.warning("WebRTCBridge session=#{state.session_id} set_remote_description failed: #{inspect(reason)}")
+        Logger.warning(
+          "WebRTCBridge session=#{state.session_id} set_remote_description failed: #{inspect(reason)}"
+        )
+
         {:reply, error, state}
     end
   end
@@ -132,14 +140,20 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         {:reply, :ok, state}
 
       {:error, reason} = error ->
-        Logger.warning("WebRTCBridge session=#{state.session_id} add_ice_candidate failed: #{inspect(reason)}")
+        Logger.warning(
+          "WebRTCBridge session=#{state.session_id} add_ice_candidate failed: #{inspect(reason)}"
+        )
+
         {:reply, error, state}
     end
   end
 
   def handle_call(:get_local_description, _from, state) do
     transceivers = PeerConnection.get_transceivers(state.pc)
-    Logger.debug("WebRTCBridge session=#{state.session_id} get_local_description transceivers=#{length(transceivers)}")
+
+    Logger.debug(
+      "WebRTCBridge session=#{state.session_id} get_local_description transceivers=#{length(transceivers)}"
+    )
 
     {:reply, {:ok, %{track_id: state.track.id, connection_state: state.connection_state}}, state}
   end
@@ -158,8 +172,16 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       state =
         if raw_nals != [] do
           sizes = Enum.map(raw_nals, &byte_size/1)
-          headers = Enum.map(raw_nals, fn nal -> Base.encode16(binary_part(nal, 0, min(byte_size(nal), 6))) end)
-          Logger.debug("WebRTCBridge session=#{state.session_id} sending #{length(raw_nals)} NALs via RTP seq=#{state.seq_num} sizes=#{inspect(sizes)} headers=#{inspect(headers)}")
+
+          headers =
+            Enum.map(raw_nals, fn nal ->
+              Base.encode16(binary_part(nal, 0, min(byte_size(nal), 6)))
+            end)
+
+          Logger.debug(
+            "WebRTCBridge session=#{state.session_id} sending #{length(raw_nals)} NALs via RTP seq=#{state.seq_num} sizes=#{inspect(sizes)} headers=#{inspect(headers)}"
+          )
+
           send_nals(raw_nals, state)
         else
           state
@@ -167,13 +189,22 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
       {:noreply, state}
     else
-      Logger.debug("WebRTCBridge session=#{state.session_id} dropping NALs (state=#{state.connection_state})")
+      Logger.debug(
+        "WebRTCBridge session=#{state.session_id} dropping NALs (state=#{state.connection_state})"
+      )
+
       {:noreply, state}
     end
   end
 
   # ex_webrtc messages
   def handle_info({:ex_webrtc, _pc, {:connection_state_change, new_state}}, state) do
+    Venanzio.Gaming.Telemetry.webrtc_state_change(
+      state.session_id,
+      state.connection_state,
+      new_state
+    )
+
     Logger.info("WebRTCBridge session=#{state.session_id} connection_state=#{new_state}")
     {:noreply, %{state | connection_state: new_state}}
   end
@@ -259,7 +290,10 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         Logger.warning("WebRTCBridge session=#{session_id} no H264 codec available")
 
       codec ->
-        Logger.info("WebRTCBridge session=#{session_id} selected codec: #{codec.mime_type} pt=#{codec.payload_type}")
+        Logger.info(
+          "WebRTCBridge session=#{session_id} selected codec: #{codec.mime_type} pt=#{codec.payload_type}"
+        )
+
         PeerConnection.set_sender_codec(pc, sender_id, codec)
     end
   end

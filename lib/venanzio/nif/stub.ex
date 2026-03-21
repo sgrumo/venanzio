@@ -18,14 +18,21 @@ defmodule Venanzio.NIF.Stub do
   @impl true
   def new_encoder(width, height, bitrate) do
     ref = make_ref()
-    Logger.debug("NIF.Stub.new_encoder size=#{width}x#{height} bitrate=#{bitrate} ref=#{inspect(ref)}")
+
+    Logger.debug(
+      "NIF.Stub.new_encoder size=#{width}x#{height} bitrate=#{bitrate} ref=#{inspect(ref)}"
+    )
+
     {:ok, ref}
   end
 
   @spec encode_frame(reference(), binary()) :: {:ok, [binary()]}
   @impl true
   def encode_frame(encoder, frame) do
-    Logger.debug("NIF.Stub.encode_frame encoder=#{inspect(encoder)} input=#{byte_size(frame)} bytes")
+    Logger.debug(
+      "NIF.Stub.encode_frame encoder=#{inspect(encoder)} input=#{byte_size(frame)} bytes"
+    )
+
     # Return a fake NAL unit (H.264 start code + fake IDR slice)
     nal = <<0, 0, 0, 1, 0x65, 0::size(64)>>
     Logger.debug("NIF.Stub.encode_frame produced 1 NAL unit (#{byte_size(nal)} bytes)")
@@ -40,7 +47,8 @@ defmodule Venanzio.NIF.Stub do
     :ok
   end
 
-  @spec inject_mouse(pos_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()) :: :ok
+  @spec inject_mouse(pos_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          :ok
   @impl true
   def inject_mouse(display, x, y, button) do
     Logger.debug("NIF.Stub.inject_mouse display=:#{display} pos=(#{x},#{y}) button=#{button}")

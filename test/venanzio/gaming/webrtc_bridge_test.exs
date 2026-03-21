@@ -92,7 +92,10 @@ defmodule Venanzio.Gaming.WebRTCBridgeTest do
   end
 
   describe "loopback RTP delivery" do
-    test "client receives RTP after connection established", %{bridge: bridge, session_id: session_id} do
+    test "client receives RTP after connection established", %{
+      bridge: bridge,
+      session_id: session_id
+    } do
       # Create client PeerConnection
       {:ok, client_pc} = PeerConnection.start_link(controlling_process: self())
       client_track = MediaStreamTrack.new(:video)

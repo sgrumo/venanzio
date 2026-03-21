@@ -3,7 +3,11 @@ defmodule Venanzio.NIF do
   @type rgba_frame :: binary()
   @type nal_units :: [binary()]
 
-  @callback capture_frame(display :: pos_integer(), width :: pos_integer(), height :: pos_integer()) ::
+  @callback capture_frame(
+              display :: pos_integer(),
+              width :: pos_integer(),
+              height :: pos_integer()
+            ) ::
               {:ok, rgba_frame()} | {:error, term()}
 
   @callback new_encoder(width :: pos_integer(), height :: pos_integer(), bitrate :: pos_integer()) ::

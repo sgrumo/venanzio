@@ -35,3 +35,10 @@ config :venanzio, nif_module: Venanzio.NIF.Stub
 
 # Use test token verifier
 config :venanzio, token_verifier: Venanzio.Auth.TestTokenVerifier
+
+# Short timeouts for tests
+config :venanzio,
+  max_sessions_per_user: 2,
+  max_sessions_per_node: 10,
+  session_idle_timeout_ms: 500,
+  session_disconnect_grace_ms: 200
