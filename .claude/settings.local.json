@@ -9,7 +9,10 @@
       "Bash(rm -rf venanzio_gen)",
       "Bash(cp -r /tmp/venanzio_gen/* /Users/samuelemedici/Projects/venanzio/)",
       "Bash(cp /tmp/venanzio_gen/.formatter.exs /tmp/venanzio_gen/.gitignore /Users/samuelemedici/Projects/venanzio/)",
-      "Bash(docker compose:*)"
+      "Bash(docker compose:*)",
+      "Bash(find /Users/samuelemedici/Projects/venanzio -name *schema* -o -name *migration*)",
+      "Bash(find /Users/samuelemedici/Projects/venanzio -type d -name *gaming* -o -type d -name *session*)",
+      "Bash(make up:*)"
     ]
   }
 }

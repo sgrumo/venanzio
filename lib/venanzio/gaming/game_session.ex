@@ -1,0 +1,154 @@
+defmodule Venanzio.Gaming.GameSession do
+  use GenServer, restart: :temporary
+
+  require Logger
+
+  defstruct [:session_id, :display, :xvfb_port, :game_port, :game_cmd, :status]
+
+  @type t :: %__MODULE__{
+          session_id: String.t(),
+          display: pos_integer(),
+          xvfb_port: port() | nil,
+          game_port: port() | nil,
+          game_cmd: String.t(),
+          status: :starting | :running | :stopping
+        }
+
+  # --- Client API ---
+
+  @spec start_link(map()) :: GenServer.on_start()
+  def start_link(attrs) do
+    session_id = Map.fetch!(attrs, :session_id)
+    name = via(session_id)
+    GenServer.start_link(__MODULE__, attrs, name: name)
+  end
+
+  @spec get_state(String.t()) :: {:ok, t()} | {:error, :not_found}
+  def get_state(session_id) do
+    case lookup(session_id) do
+      {:ok, pid} -> {:ok, GenServer.call(pid, :get_state)}
+      error -> error
+    end
+  end
+
+  @spec stop(String.t()) :: :ok | {:error, :not_found}
+  def stop(session_id) do
+    case lookup(session_id) do
+      {:ok, pid} -> GenServer.stop(pid, :normal)
+      error -> error
+    end
+  end
+
+  @spec lookup(String.t()) :: {:ok, pid()} | {:error, :not_found}
+  def lookup(session_id) do
+    case Registry.lookup(Venanzio.SessionRegistry, session_id) do
+      [{pid, _}] -> {:ok, pid}
+      [] -> {:error, :not_found}
+    end
+  end
+
+  # --- Server Callbacks ---
+
+  @impl true
+  def init(attrs) do
+    session_id = Map.fetch!(attrs, :session_id)
+    game_cmd = Map.get(attrs, :game, "xterm")
+
+    Process.flag(:trap_exit, true)
+
+    case Venanzio.Gaming.DisplayManager.allocate() do
+      {:ok, display} ->
+        state = %__MODULE__{
+          session_id: session_id,
+          display: display,
+          game_cmd: game_cmd,
+          status: :starting
+        }
+
+        {:ok, state, {:continue, :start_xvfb}}
+    end
+  end
+
+  @impl true
+  def handle_continue(:start_xvfb, state) do
+    display_str = ":#{state.display}"
+
+    xvfb_port =
+      Port.open(
+        {:spawn_executable, find_executable("Xvfb")},
+        [:binary, :exit_status, args: [display_str, "-screen", "0", "1280x720x24"]]
+      )
+
+    # Give Xvfb a moment to create the socket
+    Process.sleep(100)
+
+    {:noreply, %{state | xvfb_port: xvfb_port}, {:continue, :start_game}}
+  end
+
+  @impl true
+  def handle_continue(:start_game, state) do
+    display_str = ":#{state.display}"
+
+    game_port =
+      Port.open(
+        {:spawn_executable, find_executable(state.game_cmd)},
+        [:binary, :exit_status, env: [{~c"DISPLAY", String.to_charlist(display_str)}]]
+      )
+
+    {:noreply, %{state | game_port: game_port, status: :running}}
+  end
+
+  @impl true
+  def handle_call(:get_state, _from, state), do: {:reply, state, state}
+
+  @impl true
+  def handle_info({port, {:exit_status, code}}, %{xvfb_port: port} = state) do
+    Logger.warning("Xvfb exited with status #{code} for session #{state.session_id}")
+    {:stop, {:xvfb_crashed, code}, %{state | xvfb_port: nil, status: :stopping}}
+  end
+
+  def handle_info({port, {:exit_status, code}}, %{game_port: port} = state) do
+    Logger.info("Game exited with status #{code} for session #{state.session_id}")
+    {:stop, :normal, %{state | game_port: nil, status: :stopping}}
+  end
+
+  def handle_info({port, {:data, _data}}, state) when port in [state.xvfb_port, state.game_port] do
+    {:noreply, state}
+  end
+
+  def handle_info(msg, state) do
+    Logger.debug("GameSession #{state.session_id} received unexpected message: #{inspect(msg)}")
+    {:noreply, state}
+  end
+
+  @impl true
+  def terminate(_reason, state) do
+    kill_port(state.game_port)
+    kill_port(state.xvfb_port)
+    Venanzio.Gaming.DisplayManager.release(state.display)
+    :ok
+  end
+
+  # --- Helpers ---
+
+  defp via(session_id) do
+    {:via, Registry, {Venanzio.SessionRegistry, session_id}}
+  end
+
+  defp kill_port(nil), do: :ok
+
+  defp kill_port(port) do
+    if Port.info(port) != nil do
+      Port.close(port)
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp find_executable(name) do
+    case System.find_executable(name) do
+      nil -> raise "Executable not found: #{name}"
+      path -> path
+    end
+  end
+end

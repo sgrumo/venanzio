@@ -13,6 +13,7 @@ defmodule Venanzio.Application do
       {DNSCluster, query: Application.get_env(:venanzio, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Venanzio.PubSub},
       {Registry, keys: :unique, name: Venanzio.SessionRegistry},
+      Venanzio.Gaming.DisplayManager,
       {DynamicSupervisor, name: Venanzio.SessionSupervisor, strategy: :one_for_one},
       VenanzioWeb.Endpoint
     ]

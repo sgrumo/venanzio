@@ -28,3 +28,8 @@ venanzio-*.tar
 # Dialyzer PLT files
 /priv/plts/
 
+# Environment variables (keep .env.template, ignore actual .env files)
+.env
+.env.*
+!.env.template
+
