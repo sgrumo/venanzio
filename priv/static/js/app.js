@@ -116,21 +116,13 @@
     document.addEventListener("keydown", (e) => {
       if (!channel) return;
       e.preventDefault();
-      channel.push("input", {
-        type: "keydown",
-        keycode: e.keyCode,
-        key: e.key,
-      });
+      channel.push("input", { type: "keydown", key: e.key });
     });
 
     document.addEventListener("keyup", (e) => {
       if (!channel) return;
       e.preventDefault();
-      channel.push("input", {
-        type: "keyup",
-        keycode: e.keyCode,
-        key: e.key,
-      });
+      channel.push("input", { type: "keyup", key: e.key });
     });
 
     container.addEventListener("mousemove", (e) => {
