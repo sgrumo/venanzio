@@ -32,3 +32,6 @@ config :phoenix,
 
 # Use stub NIFs in test (no X11/Rust required)
 config :venanzio, nif_module: Venanzio.NIF.Stub
+
+# Use test token verifier
+config :venanzio, token_verifier: Venanzio.Auth.TestTokenVerifier

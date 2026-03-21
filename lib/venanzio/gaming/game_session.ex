@@ -3,6 +3,9 @@ defmodule Venanzio.Gaming.GameSession do
 
   require Logger
 
+  alias Venanzio.Gaming.DisplayManager
+  alias Venanzio.NIF
+
   @frame_interval_ms 33
   @default_width 1280
   @default_height 720
@@ -96,7 +99,7 @@ defmodule Venanzio.Gaming.GameSession do
     Logger.info("GameSession init session=#{session_id} game=#{game_cmd} size=#{width}x#{height} sink=#{inspect(sink_pid)}")
     Process.flag(:trap_exit, true)
 
-    case Venanzio.Gaming.DisplayManager.allocate() do
+    case DisplayManager.allocate() do
       {:ok, display} ->
         Logger.debug("GameSession session=#{session_id} allocated display=:#{display}")
 
@@ -154,7 +157,7 @@ defmodule Venanzio.Gaming.GameSession do
 
   @impl true
   def handle_continue(:start_pipeline, state) do
-    nif = Venanzio.NIF.impl()
+    nif = NIF.impl()
     Logger.debug("GameSession session=#{state.session_id} creating encoder via #{inspect(nif)} size=#{state.width}x#{state.height}")
 
     case nif.new_encoder(state.width, state.height, @default_bitrate) do
@@ -173,9 +176,43 @@ defmodule Venanzio.Gaming.GameSession do
   def handle_call(:get_state, _from, state), do: {:reply, state, state}
 
   @impl true
+  def handle_cast({:inject_input, %{"type" => "keydown", "keycode" => keycode}}, state) do
+    Logger.debug("GameSession session=#{state.session_id} inject keydown keycode=#{keycode}")
+    nif = NIF.impl()
+    nif.inject_key(state.display, keycode, true)
+    {:noreply, state}
+  end
+
+  def handle_cast({:inject_input, %{"type" => "keyup", "keycode" => keycode}}, state) do
+    Logger.debug("GameSession session=#{state.session_id} inject keyup keycode=#{keycode}")
+    nif = NIF.impl()
+    nif.inject_key(state.display, keycode, false)
+    {:noreply, state}
+  end
+
+  def handle_cast({:inject_input, %{"type" => "mousemove", "x" => x, "y" => y}}, state) do
+    Logger.debug("GameSession session=#{state.session_id} inject mousemove pos=(#{x},#{y})")
+    nif = NIF.impl()
+    nif.inject_mouse(state.display, x, y, 0)
+    {:noreply, state}
+  end
+
+  def handle_cast({:inject_input, %{"type" => "mousedown", "x" => x, "y" => y, "button" => button}}, state) do
+    Logger.debug("GameSession session=#{state.session_id} inject mousedown pos=(#{x},#{y}) button=#{button}")
+    nif = NIF.impl()
+    nif.inject_mouse(state.display, x, y, button)
+    {:noreply, state}
+  end
+
+  def handle_cast({:inject_input, payload}, state) do
+    Logger.debug("GameSession session=#{state.session_id} inject_input unknown type: #{inspect(payload)}")
+    {:noreply, state}
+  end
+
+  @impl true
   def handle_info(:tick, %{status: :running} = state) do
     start_time = System.monotonic_time(:microsecond)
-    nif = Venanzio.NIF.impl()
+    nif = NIF.impl()
 
     state =
       with {:ok, frame} <- nif.capture_frame(state.display, state.width, state.height),
@@ -241,7 +278,7 @@ defmodule Venanzio.Gaming.GameSession do
     kill_port(state.xvfb_port)
 
     Logger.debug("GameSession session=#{state.session_id} releasing display=:#{state.display}")
-    Venanzio.Gaming.DisplayManager.release(state.display)
+    DisplayManager.release(state.display)
 
     :ok
   end
