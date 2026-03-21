@@ -1,6 +1,9 @@
 use rustler::{NifResult, Error};
-use std::ptr;
 use std::slice;
+
+rustler::atoms! {
+    ok,
+}
 
 /// Capture a frame from Xvfb at the given display number.
 /// Returns an RGBA binary (width * height * 4 bytes).
@@ -11,7 +14,7 @@ fn capture_frame(display_num: i32, width: u32, height: u32) -> NifResult<(rustle
     let display_str = format!(":{}\0", display_num);
 
     unsafe {
-        let display = x11::xlib::XOpenDisplay(display_str.as_ptr() as *const i8);
+        let display = x11::xlib::XOpenDisplay(display_str.as_ptr() as *const std::os::raw::c_char);
         if display.is_null() {
             return Err(Error::Term(Box::new(format!(
                 "Failed to open display :{}",
@@ -35,7 +38,7 @@ fn capture_frame(display_num: i32, width: u32, height: u32) -> NifResult<(rustle
 
         if image.is_null() {
             x11::xlib::XCloseDisplay(display);
-            return Err(Error::Term(Box::new("XGetImage failed")));
+            return Err(Error::Term(Box::new("XGetImage failed".to_string())));
         }
 
         let img = &*image;
@@ -55,6 +58,6 @@ fn capture_frame(display_num: i32, width: u32, height: u32) -> NifResult<(rustle
         x11::xlib::XDestroyImage(image);
         x11::xlib::XCloseDisplay(display);
 
-        Ok((rustler::atoms::ok(), rgba))
+        Ok((ok(), rgba))
     }
 }

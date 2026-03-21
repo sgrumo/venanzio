@@ -1,6 +1,11 @@
 use openh264::encoder::{Encoder, EncoderConfig};
-use rustler::{Env, NifResult, Error, ResourceArc};
+use openh264::formats::YUVSlices;
+use rustler::{NifResult, Error, Resource, ResourceArc};
 use std::sync::Mutex;
+
+rustler::atoms! {
+    ok,
+}
 
 /// Wraps the OpenH264 encoder in a mutex for thread-safe NIF access.
 /// Stored as a Rustler ResourceArc so Elixir holds an opaque reference
@@ -11,20 +16,19 @@ pub struct EncoderResource {
     height: u32,
 }
 
-pub fn load(env: Env) {
-    rustler::resource!(EncoderResource, env);
-}
+#[rustler::resource_impl]
+impl Resource for EncoderResource {}
 
 /// Create a new H.264 encoder context.
 /// Returns a ResourceArc that Elixir holds as an opaque reference.
 #[rustler::nif]
 fn new_encoder(width: u32, height: u32, bitrate: u32) -> NifResult<(rustler::Atom, ResourceArc<EncoderResource>)> {
-    let config = EncoderConfig::new(width, height)
+    let config = EncoderConfig::new()
         .max_frame_rate(30.0)
-        .rate_mode(openh264::encoder::RateControlMode::Bitrate)
-        .target_bitrate(bitrate);
+        .rate_control_mode(openh264::encoder::RateControlMode::Bitrate)
+        .set_bitrate_bps(bitrate);
 
-    let encoder = Encoder::with_config(config).map_err(|e| {
+    let encoder = Encoder::with_api_config(openh264::OpenH264API::from_source(), config).map_err(|e| {
         Error::Term(Box::new(format!("Failed to create encoder: {}", e)))
     })?;
 
@@ -34,11 +38,11 @@ fn new_encoder(width: u32, height: u32, bitrate: u32) -> NifResult<(rustler::Ato
         height,
     });
 
-    Ok((rustler::atoms::ok(), resource))
+    Ok((ok(), resource))
 }
 
 /// Encode an RGBA frame to H.264 NAL units.
-/// Converts RGBA → YUV 4:2:0 (I420), then encodes.
+/// Converts RGBA -> YUV 4:2:0 (I420), then encodes.
 ///
 /// Runs on DirtyCpu scheduler — CPU-intensive encoding work.
 #[rustler::nif(schedule = "DirtyCpu")]
@@ -58,10 +62,9 @@ fn encode_frame(resource: ResourceArc<EncoderResource>, rgba: Vec<u8>) -> NifRes
     // Convert RGBA to YUV I420
     let y_size = width * height;
     let uv_size = y_size / 4;
-    let mut yuv = vec![0u8; y_size + uv_size * 2];
-
-    let (y_plane, uv_planes) = yuv.split_at_mut(y_size);
-    let (u_plane, v_plane) = uv_planes.split_at_mut(uv_size);
+    let mut y_plane = vec![0u8; y_size];
+    let mut u_plane = vec![0u8; uv_size];
+    let mut v_plane = vec![0u8; uv_size];
 
     // Y plane: full resolution
     for i in 0..y_size {
@@ -85,20 +88,17 @@ fn encode_frame(resource: ResourceArc<EncoderResource>, rgba: Vec<u8>) -> NifRes
         }
     }
 
+    // Build YUV source using YUVSlices
+    let yuv_source = YUVSlices::new(
+        (&y_plane, &u_plane, &v_plane),
+        (width, height),
+        (width, width / 2, width / 2),
+    );
+
     // Encode
     let mut encoder = resource.encoder.lock().map_err(|e| {
         Error::Term(Box::new(format!("Encoder lock poisoned: {}", e)))
     })?;
-
-    let yuv_source = openh264::formats::YUVBuffer::with_strides(
-        openh264::formats::YUVSource::dimensions_i32(&(width as i32, height as i32)),
-        &yuv[..y_size],
-        width,
-        &yuv[y_size..y_size + uv_size],
-        width / 2,
-        &yuv[y_size + uv_size..],
-        width / 2,
-    );
 
     let bitstream = encoder.encode(&yuv_source).map_err(|e| {
         Error::Term(Box::new(format!("Encode failed: {}", e)))
@@ -108,10 +108,13 @@ fn encode_frame(resource: ResourceArc<EncoderResource>, rgba: Vec<u8>) -> NifRes
     let mut nals = Vec::new();
     for layer_idx in 0..bitstream.num_layers() {
         if let Some(layer) = bitstream.layer(layer_idx) {
-            // Each layer contains one or more NAL units
-            nals.push(layer.to_vec());
+            for nal_idx in 0..layer.nal_count() {
+                if let Some(nal_data) = layer.nal_unit(nal_idx) {
+                    nals.push(nal_data.to_vec());
+                }
+            }
         }
     }
 
-    Ok((rustler::atoms::ok(), nals))
+    Ok((ok(), nals))
 }

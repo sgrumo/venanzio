@@ -10,5 +10,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 rustler = "0.36"
-x11 = { version = "2.21", features = ["xlib", "xtst", "xext"] }
+x11 = { version = "2", features = ["xlib", "xtest"] }
 openh264 = "0.6"
