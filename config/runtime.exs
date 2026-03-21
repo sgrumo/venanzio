@@ -16,6 +16,11 @@ import Config
 #
 # Alternatively, you can use `mix phx.gen.release` to generate a `bin/server`
 # script that automatically sets the env var above.
+# Override log level at runtime: LOG_LEVEL=debug | info | warning | error
+if log_level = System.get_env("LOG_LEVEL") do
+  config :logger, level: String.to_existing_atom(log_level)
+end
+
 if System.get_env("PHX_SERVER") do
   config :venanzio, VenanzioWeb.Endpoint, server: true
 end

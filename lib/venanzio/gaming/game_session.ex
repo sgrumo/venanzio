@@ -20,22 +20,34 @@ defmodule Venanzio.Gaming.GameSession do
   def start_link(attrs) do
     session_id = Map.fetch!(attrs, :session_id)
     name = via(session_id)
+    Logger.debug("GameSession.start_link session=#{session_id}")
     GenServer.start_link(__MODULE__, attrs, name: name)
   end
 
   @spec get_state(String.t()) :: {:ok, t()} | {:error, :not_found}
   def get_state(session_id) do
     case lookup(session_id) do
-      {:ok, pid} -> {:ok, GenServer.call(pid, :get_state)}
-      error -> error
+      {:ok, pid} ->
+        state = GenServer.call(pid, :get_state)
+        Logger.debug("GameSession.get_state session=#{session_id} status=#{state.status}")
+        {:ok, state}
+
+      error ->
+        Logger.debug("GameSession.get_state session=#{session_id} result=not_found")
+        error
     end
   end
 
   @spec stop(String.t()) :: :ok | {:error, :not_found}
   def stop(session_id) do
     case lookup(session_id) do
-      {:ok, pid} -> GenServer.stop(pid, :normal)
-      error -> error
+      {:ok, pid} ->
+        Logger.debug("GameSession.stop session=#{session_id} pid=#{inspect(pid)}")
+        GenServer.stop(pid, :normal)
+
+      error ->
+        Logger.debug("GameSession.stop session=#{session_id} result=not_found")
+        error
     end
   end
 
@@ -54,10 +66,13 @@ defmodule Venanzio.Gaming.GameSession do
     session_id = Map.fetch!(attrs, :session_id)
     game_cmd = Map.get(attrs, :game, "xterm")
 
+    Logger.info("GameSession init session=#{session_id} game=#{game_cmd}")
     Process.flag(:trap_exit, true)
 
     case Venanzio.Gaming.DisplayManager.allocate() do
       {:ok, display} ->
+        Logger.debug("GameSession session=#{session_id} allocated display=:#{display}")
+
         state = %__MODULE__{
           session_id: session_id,
           display: display,
@@ -72,12 +87,16 @@ defmodule Venanzio.Gaming.GameSession do
   @impl true
   def handle_continue(:start_xvfb, state) do
     display_str = ":#{state.display}"
+    xvfb_path = find_executable("Xvfb")
+    Logger.debug("GameSession session=#{state.session_id} starting Xvfb on #{display_str} path=#{xvfb_path}")
 
     xvfb_port =
       Port.open(
-        {:spawn_executable, find_executable("Xvfb")},
+        {:spawn_executable, xvfb_path},
         [:binary, :exit_status, args: [display_str, "-screen", "0", "1280x720x24"]]
       )
+
+    Logger.debug("GameSession session=#{state.session_id} Xvfb port=#{inspect(xvfb_port)}, waiting 100ms for socket")
 
     # Give Xvfb a moment to create the socket
     Process.sleep(100)
@@ -88,12 +107,16 @@ defmodule Venanzio.Gaming.GameSession do
   @impl true
   def handle_continue(:start_game, state) do
     display_str = ":#{state.display}"
+    game_path = find_executable(state.game_cmd)
+    Logger.debug("GameSession session=#{state.session_id} starting game=#{state.game_cmd} path=#{game_path} DISPLAY=#{display_str}")
 
     game_port =
       Port.open(
-        {:spawn_executable, find_executable(state.game_cmd)},
+        {:spawn_executable, game_path},
         [:binary, :exit_status, env: [{~c"DISPLAY", String.to_charlist(display_str)}]]
       )
+
+    Logger.info("GameSession session=#{state.session_id} running on display=#{display_str} game_port=#{inspect(game_port)}")
 
     {:noreply, %{state | game_port: game_port, status: :running}}
   end
@@ -103,29 +126,39 @@ defmodule Venanzio.Gaming.GameSession do
 
   @impl true
   def handle_info({port, {:exit_status, code}}, %{xvfb_port: port} = state) do
-    Logger.warning("Xvfb exited with status #{code} for session #{state.session_id}")
+    Logger.warning("GameSession session=#{state.session_id} Xvfb exited code=#{code}")
     {:stop, {:xvfb_crashed, code}, %{state | xvfb_port: nil, status: :stopping}}
   end
 
   def handle_info({port, {:exit_status, code}}, %{game_port: port} = state) do
-    Logger.info("Game exited with status #{code} for session #{state.session_id}")
+    Logger.info("GameSession session=#{state.session_id} game exited code=#{code}")
     {:stop, :normal, %{state | game_port: nil, status: :stopping}}
   end
 
-  def handle_info({port, {:data, _data}}, state) when port in [state.xvfb_port, state.game_port] do
+  def handle_info({port, {:data, data}}, state) when port in [state.xvfb_port, state.game_port] do
+    source = if port == state.xvfb_port, do: "xvfb", else: "game"
+    Logger.debug("GameSession session=#{state.session_id} #{source} output: #{String.slice(data, 0, 200)}")
     {:noreply, state}
   end
 
   def handle_info(msg, state) do
-    Logger.debug("GameSession #{state.session_id} received unexpected message: #{inspect(msg)}")
+    Logger.debug("GameSession session=#{state.session_id} unexpected message: #{inspect(msg)}")
     {:noreply, state}
   end
 
   @impl true
-  def terminate(_reason, state) do
+  def terminate(reason, state) do
+    Logger.info("GameSession session=#{state.session_id} terminating reason=#{inspect(reason)}")
+
+    Logger.debug("GameSession session=#{state.session_id} killing game port=#{inspect(state.game_port)}")
     kill_port(state.game_port)
+
+    Logger.debug("GameSession session=#{state.session_id} killing Xvfb port=#{inspect(state.xvfb_port)}")
     kill_port(state.xvfb_port)
+
+    Logger.debug("GameSession session=#{state.session_id} releasing display=:#{state.display}")
     Venanzio.Gaming.DisplayManager.release(state.display)
+
     :ok
   end
 

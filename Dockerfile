@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y \
     libx11-dev \
     libxtst-dev \
     libxext-dev \
+    # H.264 encoder libraries
+    libx264-dev \
     # FFmpeg
     ffmpeg \
     # Test game
@@ -37,6 +39,9 @@ RUN mix deps.get && mix deps.compile
 
 # Copy the rest
 COPY . .
+
+# Compile Rust NIFs inside Docker
+ENV COMPILE_NIF=true
 RUN mix compile
 
 # Add /usr/games to PATH so neverball etc. are available

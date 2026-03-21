@@ -1,11 +1,14 @@
 defmodule Venanzio.Gaming.DisplayManager do
   use Agent
 
+  require Logger
+
   @start_display 99
 
   @spec start_link(keyword()) :: Agent.on_start()
   def start_link(opts \\ []) do
     name = Keyword.get(opts, :name, __MODULE__)
+    Logger.debug("DisplayManager starting with name=#{inspect(name)}")
     Agent.start_link(fn -> MapSet.new() end, name: name)
   end
 
@@ -17,11 +20,13 @@ defmodule Venanzio.Gaming.DisplayManager do
         {display, MapSet.put(allocated, display)}
       end)
 
+    Logger.debug("DisplayManager allocated display :#{display}")
     {:ok, display}
   end
 
   @spec release(pos_integer(), GenServer.server()) :: :ok
   def release(display, agent \\ __MODULE__) do
+    Logger.debug("DisplayManager releasing display :#{display}")
     Agent.update(agent, &MapSet.delete(&1, display))
   end
 

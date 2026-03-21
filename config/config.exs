@@ -10,7 +10,8 @@ import Config
 config :venanzio,
   ecto_repos: [Venanzio.Repo],
   generators: [timestamp_type: :utc_datetime, binary_id: true],
-  token_verifier: Venanzio.Auth.Token
+  token_verifier: Venanzio.Auth.Token,
+  nif_module: Venanzio.NIF.Stub
 
 # Configure the endpoint
 config :venanzio, VenanzioWeb.Endpoint,

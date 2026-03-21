@@ -12,7 +12,8 @@
       "Bash(docker compose:*)",
       "Bash(find /Users/samuelemedici/Projects/venanzio -name *schema* -o -name *migration*)",
       "Bash(find /Users/samuelemedici/Projects/venanzio -type d -name *gaming* -o -type d -name *session*)",
-      "Bash(make up:*)"
+      "Bash(make up:*)",
+      "Bash(LOG_LEVEL=debug mix test test/venanzio/nif/stub_test.exs)"
     ]
   }
 }
