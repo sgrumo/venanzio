@@ -72,6 +72,13 @@ defmodule Venanzio.Gaming.Telemetry do
     :telemetry.execute([:venanzio, :rtcp, :receiver_report], metrics, %{session_id: session_id})
   end
 
+  @spec audio_encode(String.t(), non_neg_integer()) :: :ok
+  def audio_encode(session_id, duration) do
+    :telemetry.execute([:venanzio, :audio, :encode], %{duration: duration}, %{
+      session_id: session_id
+    })
+  end
+
   @spec bitrate_change(String.t(), non_neg_integer(), non_neg_integer()) :: :ok
   def bitrate_change(session_id, old_bitrate, new_bitrate) do
     :telemetry.execute(

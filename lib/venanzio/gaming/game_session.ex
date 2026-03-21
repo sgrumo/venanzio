@@ -3,6 +3,7 @@ defmodule Venanzio.Gaming.GameSession do
 
   require Logger
 
+  alias Venanzio.Gaming.AudioCapture
   alias Venanzio.Gaming.DisplayManager
   alias Venanzio.Gaming.Telemetry
   alias Venanzio.NIF
@@ -31,7 +32,9 @@ defmodule Venanzio.Gaming.GameSession do
     :last_input_at,
     :connected,
     :sink_generation,
-    :current_bitrate
+    :current_bitrate,
+    :audio_capture_pid,
+    :opus_encoder
   ]
 
   @type t :: %__MODULE__{
@@ -53,7 +56,9 @@ defmodule Venanzio.Gaming.GameSession do
           last_input_at: integer() | nil,
           connected: boolean(),
           sink_generation: non_neg_integer(),
-          current_bitrate: non_neg_integer()
+          current_bitrate: non_neg_integer(),
+          audio_capture_pid: pid() | nil,
+          opus_encoder: reference() | nil
         }
 
   # --- Client API ---
@@ -212,7 +217,14 @@ defmodule Venanzio.Gaming.GameSession do
     game_port =
       Port.open(
         {:spawn_executable, game_path},
-        [:binary, :exit_status, env: [{~c"DISPLAY", String.to_charlist(display_str)}]]
+        [
+          :binary,
+          :exit_status,
+          env: [
+            {~c"DISPLAY", String.to_charlist(display_str)},
+            {~c"PULSE_SINK", String.to_charlist("venanzio_#{state.display}")}
+          ]
+        ]
       )
 
     Logger.info(
@@ -240,8 +252,20 @@ defmodule Venanzio.Gaming.GameSession do
           "GameSession session=#{state.session_id} pipeline started, scheduling first tick"
         )
 
+        # Start audio capture (optional — degrades gracefully if PulseAudio unavailable)
+        {opus_encoder, audio_capture_pid} = start_audio_pipeline(nif, state)
+
         ref = schedule_tick()
-        {:noreply, %{state | encoder: encoder, tick_ref: ref, status: :running}}
+
+        {:noreply,
+         %{
+           state
+           | encoder: encoder,
+             tick_ref: ref,
+             status: :running,
+             opus_encoder: opus_encoder,
+             audio_capture_pid: audio_capture_pid
+         }}
 
       {:error, reason} ->
         Logger.error(
@@ -327,7 +351,10 @@ defmodule Venanzio.Gaming.GameSession do
       try do
         NIF.impl().force_keyframe(state.encoder)
       rescue
-        e -> Logger.warning("GameSession session=#{state.session_id} force_keyframe failed: #{inspect(e)}")
+        e ->
+          Logger.warning(
+            "GameSession session=#{state.session_id} force_keyframe failed: #{inspect(e)}"
+          )
       end
     end
 
@@ -343,7 +370,10 @@ defmodule Venanzio.Gaming.GameSession do
       try do
         NIF.impl().set_encoder_bitrate(state.encoder, bitrate)
       rescue
-        e -> Logger.warning("GameSession session=#{state.session_id} set_encoder_bitrate failed: #{inspect(e)}")
+        e ->
+          Logger.warning(
+            "GameSession session=#{state.session_id} set_encoder_bitrate failed: #{inspect(e)}"
+          )
       end
     end
 
@@ -359,6 +389,41 @@ defmodule Venanzio.Gaming.GameSession do
   end
 
   @impl true
+  def handle_info({:audio_pcm, pcm_data, _timestamp}, %{status: :running} = state) do
+    if state.opus_encoder do
+      nif = NIF.impl()
+      t0 = System.monotonic_time(:microsecond)
+
+      try do
+        case nif.encode_audio(state.opus_encoder, pcm_data) do
+          {:ok, opus_frame} ->
+            t1 = System.monotonic_time(:microsecond)
+            Telemetry.audio_encode(state.session_id, t1 - t0)
+
+            if state.sink_pid do
+              send(state.sink_pid, {:opus_frame, opus_frame, System.monotonic_time(:millisecond)})
+            end
+
+          {:error, reason} ->
+            Logger.warning(
+              "GameSession session=#{state.session_id} audio encode failed: #{inspect(reason)}"
+            )
+        end
+      rescue
+        e ->
+          Logger.warning(
+            "GameSession session=#{state.session_id} audio encode error: #{inspect(e)}"
+          )
+      end
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_info({:audio_pcm, _pcm_data, _timestamp}, state) do
+    {:noreply, state}
+  end
+
   def handle_info(:tick, %{status: :running} = state) do
     nif = NIF.impl()
 
@@ -483,6 +548,10 @@ defmodule Venanzio.Gaming.GameSession do
     if state.started_at do
       duration = System.monotonic_time(:millisecond) - state.started_at
       Telemetry.session_stop(state.session_id, reason, duration, state.frame_count)
+    end
+
+    if state.audio_capture_pid && Process.alive?(state.audio_capture_pid) do
+      AudioCapture.stop(state.audio_capture_pid)
     end
 
     Logger.debug(
@@ -630,6 +699,33 @@ defmodule Venanzio.Gaming.GameSession do
       nil -> raise "Executable not found: #{name}"
       path -> path
     end
+  end
+
+  defp start_audio_pipeline(nif, state) do
+    with {:ok, opus_encoder} <- nif.new_opus_encoder(48_000, 2),
+         {:ok, audio_pid} <-
+           AudioCapture.start_link(%{
+             session_id: state.session_id,
+             display: state.display,
+             sink_pid: self()
+           }) do
+      Logger.info("GameSession session=#{state.session_id} audio pipeline started")
+      {opus_encoder, audio_pid}
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "GameSession session=#{state.session_id} audio pipeline failed: #{inspect(reason)}"
+        )
+
+        {nil, nil}
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "GameSession session=#{state.session_id} audio pipeline error: #{inspect(e)}"
+      )
+
+      {nil, nil}
   end
 
   defp touch_input(state) do

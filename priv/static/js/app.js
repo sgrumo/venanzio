@@ -39,8 +39,15 @@
 
     pc.ontrack = (event) => {
       log("ontrack", event.track.kind);
-      if (event.track.kind === "video") {
-        video.srcObject = event.streams[0] || new MediaStream([event.track]);
+      if (!video.srcObject) {
+        video.srcObject = new MediaStream();
+      }
+      video.srcObject.addTrack(event.track);
+
+      // Show unmute button when audio track arrives
+      if (event.track.kind === "audio") {
+        const unmuteBtn = document.getElementById("unmute-btn");
+        if (unmuteBtn) unmuteBtn.style.display = "block";
       }
     };
 
@@ -72,8 +79,9 @@
       log("Connection state:", pc.connectionState);
     };
 
-    // Add a transceiver to receive video
+    // Add transceivers to receive video and audio
     pc.addTransceiver("video", { direction: "recvonly" });
+    pc.addTransceiver("audio", { direction: "recvonly" });
 
     return pc;
   }
@@ -287,4 +295,12 @@
   // --- Wire up buttons ---
   startBtn.addEventListener("click", start);
   stopBtn.addEventListener("click", stop);
+
+  const unmuteBtn = document.getElementById("unmute-btn");
+  if (unmuteBtn) {
+    unmuteBtn.addEventListener("click", () => {
+      video.muted = false;
+      unmuteBtn.style.display = "none";
+    });
+  }
 })();

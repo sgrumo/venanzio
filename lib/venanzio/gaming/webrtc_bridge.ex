@@ -13,6 +13,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   @rtp_clock_rate 90_000
   @frames_per_second 30
   @ticks_per_frame div(@rtp_clock_rate, @frames_per_second)
+  @audio_frame_duration_samples 960
 
   defstruct [
     :session_id,
@@ -27,7 +28,12 @@ defmodule Venanzio.Gaming.WebRTCBridge do
     :game_session_pid,
     :current_bitrate,
     :last_rr_metrics,
-    :abr_timer_ref
+    :abr_timer_ref,
+    :audio_track,
+    :audio_sender_id,
+    :audio_seq_num,
+    :audio_timestamp,
+    :audio_ssrc
   ]
 
   @type t :: %__MODULE__{
@@ -43,7 +49,12 @@ defmodule Venanzio.Gaming.WebRTCBridge do
           game_session_pid: pid() | nil,
           current_bitrate: non_neg_integer(),
           last_rr_metrics: map() | nil,
-          abr_timer_ref: reference() | nil
+          abr_timer_ref: reference() | nil,
+          audio_track: MediaStreamTrack.t() | nil,
+          audio_sender_id: non_neg_integer() | nil,
+          audio_seq_num: non_neg_integer(),
+          audio_timestamp: non_neg_integer(),
+          audio_ssrc: non_neg_integer()
         }
 
   # --- Client API ---
@@ -98,7 +109,15 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       "WebRTCBridge session=#{session_id} video track added id=#{track.id} sender=#{sender.id}"
     )
 
+    audio_track = MediaStreamTrack.new(:audio)
+    {:ok, audio_sender} = PeerConnection.add_track(pc, audio_track)
+
+    Logger.debug(
+      "WebRTCBridge session=#{session_id} audio track added id=#{audio_track.id} sender=#{audio_sender.id}"
+    )
+
     ssrc = :rand.uniform(0xFFFFFFFF)
+    audio_ssrc = :rand.uniform(0xFFFFFFFF)
 
     abr_interval = Application.get_env(:venanzio, :abr_interval_ms, 2_000)
     abr_ref = Process.send_after(self(), :abr_check, abr_interval)
@@ -116,7 +135,12 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       game_session_pid: nil,
       current_bitrate: Application.get_env(:venanzio, :default_bitrate, 3_000_000),
       last_rr_metrics: nil,
-      abr_timer_ref: abr_ref
+      abr_timer_ref: abr_ref,
+      audio_track: audio_track,
+      audio_sender_id: audio_sender.id,
+      audio_seq_num: 0,
+      audio_timestamp: 0,
+      audio_ssrc: audio_ssrc
     }
 
     {:ok, state}
@@ -135,8 +159,9 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         {:ok, answer} = PeerConnection.create_answer(state.pc)
         :ok = PeerConnection.set_local_description(state.pc, answer)
 
-        # Select H264 codec for sending
+        # Select codecs for sending
         _codec = select_h264_codec(state.pc, state.sender_id, state.session_id)
+        _audio_codec = select_opus_codec(state.pc, state.audio_sender_id, state.session_id)
 
         answer_json = SessionDescription.to_json(answer)
         Logger.debug("WebRTCBridge session=#{state.session_id} answer created")
@@ -220,6 +245,15 @@ defmodule Venanzio.Gaming.WebRTCBridge do
         "WebRTCBridge session=#{state.session_id} dropping NALs (state=#{state.connection_state})"
       )
 
+      {:noreply, state}
+    end
+  end
+
+  def handle_info({:opus_frame, opus_data, _timestamp}, state) do
+    if state.connection_state in [:connected, :completed] do
+      state = send_audio(opus_data, state)
+      {:noreply, state}
+    else
       {:noreply, state}
     end
   end
@@ -385,6 +419,46 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   end
 
   defp process_rtcp_packet({_track_id, _other}, state), do: state
+
+  defp send_audio(opus_data, state) do
+    packet =
+      ExRTP.Packet.new(opus_data,
+        payload_type: 111,
+        sequence_number: state.audio_seq_num,
+        timestamp: state.audio_timestamp,
+        ssrc: state.audio_ssrc,
+        marker: false
+      )
+
+    PeerConnection.send_rtp(state.pc, state.audio_track.id, packet)
+
+    %{
+      state
+      | audio_seq_num: rem(state.audio_seq_num + 1, 0x10000),
+        audio_timestamp: state.audio_timestamp + @audio_frame_duration_samples
+    }
+  end
+
+  defp select_opus_codec(pc, sender_id, session_id) do
+    transceivers = PeerConnection.get_transceivers(pc)
+
+    opus =
+      transceivers
+      |> Enum.flat_map(fn tr -> tr.codecs end)
+      |> Enum.find(fn codec -> String.contains?(codec.mime_type, "opus") end)
+
+    case opus do
+      nil ->
+        Logger.warning("WebRTCBridge session=#{session_id} no Opus codec available")
+
+      codec ->
+        Logger.info(
+          "WebRTCBridge session=#{session_id} selected audio codec: #{codec.mime_type} pt=#{codec.payload_type}"
+        )
+
+        PeerConnection.set_sender_codec(pc, sender_id, codec)
+    end
+  end
 
   defp select_h264_codec(pc, sender_id, session_id) do
     transceivers = PeerConnection.get_transceivers(pc)

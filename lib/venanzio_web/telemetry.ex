@@ -97,6 +97,12 @@ defmodule VenanzioWeb.Telemetry do
         measurement: fn _measurements -> 1 end
       ),
 
+      # Audio Metrics
+      summary("venanzio.audio.encode.duration",
+        unit: :microsecond,
+        description: "Opus audio encode duration in microseconds"
+      ),
+
       # RTCP / ABR Metrics
       counter("venanzio.rtcp.pli.count",
         event_name: [:venanzio, :rtcp, :pli],

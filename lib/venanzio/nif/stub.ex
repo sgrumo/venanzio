@@ -55,6 +55,24 @@ defmodule Venanzio.NIF.Stub do
     :ok
   end
 
+  @spec new_opus_encoder(pos_integer(), pos_integer()) :: {:ok, reference()}
+  @impl true
+  def new_opus_encoder(sample_rate, channels) do
+    Logger.debug("NIF.Stub.new_opus_encoder rate=#{sample_rate} channels=#{channels}")
+    {:ok, make_ref()}
+  end
+
+  @spec encode_audio(reference(), binary()) :: {:ok, binary()}
+  @impl true
+  def encode_audio(encoder, pcm_data) do
+    Logger.debug(
+      "NIF.Stub.encode_audio encoder=#{inspect(encoder)} input=#{byte_size(pcm_data)} bytes"
+    )
+
+    # Fake Opus silence frame
+    {:ok, <<0xFC, 0xFF, 0xFE>>}
+  end
+
   @spec force_keyframe(reference()) :: :ok
   @impl true
   def force_keyframe(encoder) do

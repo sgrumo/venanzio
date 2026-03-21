@@ -21,6 +21,10 @@ RUN apt-get update && apt-get install -y \
     # OpenSSL + libsrtp for ex_webrtc/ex_dtls
     libssl-dev \
     libsrtp2-dev \
+    # Audio (PulseAudio + Opus)
+    pulseaudio \
+    libopus-dev \
+    libpulse-dev \
     # FFmpeg
     ffmpeg \
     # Test game
