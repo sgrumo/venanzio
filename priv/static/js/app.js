@@ -211,6 +211,17 @@
     channel = socket.channel(`session:${sessionId}`, { game });
 
     // Listen for server ICE candidates (register once, before join)
+    channel.on("network_stats", (stats) => {
+      const el = document.getElementById("network-stats");
+      if (el) {
+        el.textContent =
+          `Loss: ${(stats.fraction_lost / 256 * 100).toFixed(1)}% | ` +
+          `RTT: ${stats.rtt_ms}ms | ` +
+          `Jitter: ${stats.jitter} | ` +
+          `Bitrate: ${(stats.current_bitrate / 1000).toFixed(0)} kbps`;
+      }
+    });
+
     channel.on("ice_candidate", (msg) => {
       log("server ICE candidate");
       if (peerConnection) {

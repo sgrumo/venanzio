@@ -7,6 +7,8 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   alias ExWebRTC.MediaStreamTrack
   alias ExWebRTC.PeerConnection
   alias ExWebRTC.SessionDescription
+  alias Venanzio.Gaming.NetworkMonitor
+  alias Venanzio.Gaming.Telemetry
 
   @rtp_clock_rate 90_000
   @frames_per_second 30
@@ -21,7 +23,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
     :seq_num,
     :timestamp,
     :ssrc,
-    :connection_state
+    :connection_state,
+    :game_session_pid,
+    :current_bitrate,
+    :last_rr_metrics,
+    :abr_timer_ref
   ]
 
   @type t :: %__MODULE__{
@@ -33,7 +39,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
           seq_num: non_neg_integer(),
           timestamp: non_neg_integer(),
           ssrc: non_neg_integer(),
-          connection_state: atom()
+          connection_state: atom(),
+          game_session_pid: pid() | nil,
+          current_bitrate: non_neg_integer(),
+          last_rr_metrics: map() | nil,
+          abr_timer_ref: reference() | nil
         }
 
   # --- Client API ---
@@ -56,6 +66,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   @spec get_local_description(pid()) :: {:ok, map()} | {:error, term()}
   def get_local_description(bridge) do
     GenServer.call(bridge, :get_local_description)
+  end
+
+  @spec set_game_session_pid(pid(), pid()) :: :ok
+  def set_game_session_pid(bridge, game_session_pid) do
+    GenServer.cast(bridge, {:set_game_session_pid, game_session_pid})
   end
 
   # --- Server Callbacks ---
@@ -85,6 +100,9 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
     ssrc = :rand.uniform(0xFFFFFFFF)
 
+    abr_interval = Application.get_env(:venanzio, :abr_interval_ms, 2_000)
+    abr_ref = Process.send_after(self(), :abr_check, abr_interval)
+
     state = %__MODULE__{
       session_id: session_id,
       pc: pc,
@@ -94,7 +112,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       seq_num: 0,
       timestamp: 0,
       ssrc: ssrc,
-      connection_state: :new
+      connection_state: :new,
+      game_session_pid: nil,
+      current_bitrate: Application.get_env(:venanzio, :default_bitrate, 3_000_000),
+      last_rr_metrics: nil,
+      abr_timer_ref: abr_ref
     }
 
     {:ok, state}
@@ -159,6 +181,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   end
 
   @impl true
+  def handle_cast({:set_game_session_pid, pid}, state) do
+    {:noreply, %{state | game_session_pid: pid}}
+  end
+
+  @impl true
   def handle_info({:nal_units, nals, _timestamp}, state) do
     if state.connection_state in [:connected, :completed] do
       # OpenH264 may return concatenated Annex B NAL units per layer.
@@ -199,7 +226,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
   # ex_webrtc messages
   def handle_info({:ex_webrtc, _pc, {:connection_state_change, new_state}}, state) do
-    Venanzio.Gaming.Telemetry.webrtc_state_change(
+    Telemetry.webrtc_state_change(
       state.session_id,
       state.connection_state,
       new_state
@@ -249,9 +276,55 @@ defmodule Venanzio.Gaming.WebRTCBridge do
     {:noreply, state}
   end
 
-  def handle_info({:ex_webrtc, _pc, {:rtcp, _packets}}, state) do
-    # RTCP feedback (NACK, PLI, SR/RR) — log at debug, future: handle PLI for keyframe
+  def handle_info({:ex_webrtc, _pc, {:rtcp, packets}}, state) do
+    state = Enum.reduce(packets, state, &process_rtcp_packet/2)
     {:noreply, state}
+  end
+
+  def handle_info(:abr_check, state) do
+    state =
+      if state.last_rr_metrics do
+        abr_config = %{
+          min_bitrate: Application.get_env(:venanzio, :min_bitrate, 500_000),
+          max_bitrate: Application.get_env(:venanzio, :max_bitrate, 5_000_000),
+          loss_threshold_increase:
+            Application.get_env(:venanzio, :abr_loss_threshold_increase, 1.0),
+          loss_threshold_decrease:
+            Application.get_env(:venanzio, :abr_loss_threshold_decrease, 5.0),
+          increase_factor: Application.get_env(:venanzio, :abr_increase_factor, 1.05),
+          decrease_factor: Application.get_env(:venanzio, :abr_decrease_factor, 0.7)
+        }
+
+        metrics = Map.put(state.last_rr_metrics, :current_bitrate, state.current_bitrate)
+        target = NetworkMonitor.compute_target_bitrate(metrics, abr_config)
+
+        state =
+          if target != state.current_bitrate do
+            Telemetry.bitrate_change(state.session_id, state.current_bitrate, target)
+
+            if state.game_session_pid do
+              GenServer.cast(state.game_session_pid, {:set_bitrate, target})
+            end
+
+            %{state | current_bitrate: target}
+          else
+            state
+          end
+
+        # Push network stats to channel
+        if state.notify_pid do
+          stats = Map.merge(state.last_rr_metrics, %{current_bitrate: state.current_bitrate})
+          send(state.notify_pid, {:network_stats, state.session_id, stats})
+        end
+
+        state
+      else
+        state
+      end
+
+    abr_interval = Application.get_env(:venanzio, :abr_interval_ms, 2_000)
+    ref = Process.send_after(self(), :abr_check, abr_interval)
+    {:noreply, %{state | abr_timer_ref: ref}}
   end
 
   def handle_info({:ex_webrtc, _pc, msg}, state) do
@@ -276,6 +349,42 @@ defmodule Venanzio.Gaming.WebRTCBridge do
   end
 
   # --- Internal ---
+
+  defp process_rtcp_packet({_track_id, %ExRTCP.Packet.PayloadFeedback.PLI{}}, state) do
+    Logger.debug("WebRTCBridge session=#{state.session_id} received PLI")
+    Telemetry.rtcp_pli(state.session_id)
+
+    if state.game_session_pid do
+      GenServer.cast(state.game_session_pid, :force_keyframe)
+    end
+
+    state
+  end
+
+  defp process_rtcp_packet({_track_id, %ExRTCP.Packet.TransportFeedback.NACK{} = nack}, state) do
+    nacked_count = length(ExRTCP.Packet.TransportFeedback.NACK.to_sequence_numbers(nack))
+    Logger.debug("WebRTCBridge session=#{state.session_id} received NACK count=#{nacked_count}")
+    Telemetry.rtcp_nack(state.session_id, nacked_count)
+    state
+  end
+
+  defp process_rtcp_packet({_track_id, %ExRTCP.Packet.ReceiverReport{reports: reports}}, state) do
+    Enum.reduce(reports, state, fn report, acc ->
+      rtt_ms = NetworkMonitor.compute_rtt_ms(report.last_sr, report.delay)
+
+      metrics = %{
+        fraction_lost: report.fraction_lost,
+        total_lost: report.total_lost,
+        jitter: report.jitter,
+        rtt_ms: rtt_ms
+      }
+
+      Telemetry.rtcp_receiver_report(acc.session_id, metrics)
+      %{acc | last_rr_metrics: metrics}
+    end)
+  end
+
+  defp process_rtcp_packet({_track_id, _other}, state), do: state
 
   defp select_h264_codec(pc, sender_id, session_id) do
     transceivers = PeerConnection.get_transceivers(pc)

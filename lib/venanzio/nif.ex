@@ -26,6 +26,10 @@ defmodule Venanzio.NIF do
               button :: non_neg_integer()
             ) :: :ok | {:error, term()}
 
+  @callback force_keyframe(encoder()) :: :ok | {:error, term()}
+
+  @callback set_encoder_bitrate(encoder(), bitrate :: pos_integer()) :: :ok | {:error, term()}
+
   @spec impl() :: module()
   def impl do
     Application.fetch_env!(:venanzio, :nif_module)

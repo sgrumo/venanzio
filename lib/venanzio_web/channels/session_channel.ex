@@ -81,6 +81,11 @@ defmodule VenanzioWeb.SessionChannel do
   end
 
   @impl true
+  def handle_info({:network_stats, _session_id, stats}, socket) do
+    push(socket, "network_stats", stats)
+    {:noreply, socket}
+  end
+
   def handle_info({:ice_candidate, _session_id, candidate_json}, socket) do
     Logger.debug(
       "SessionChannel session=#{socket.assigns.session_id} pushing server ice_candidate"
@@ -146,10 +151,12 @@ defmodule VenanzioWeb.SessionChannel do
              }) do
           {:ok, _pid} ->
             Logger.info("SessionChannel session=#{session_id} session started")
+            wire_bridge_to_session(bridge, session_id)
             {socket, :ok}
 
           {:error, :conflict} ->
             Logger.info("SessionChannel session=#{session_id} session exists, updating sink")
+            wire_bridge_to_session(bridge, session_id)
 
             case GameSession.set_sink_pid(session_id, bridge) do
               {:ok, gen} -> {assign(socket, :sink_generation, gen), :ok}
@@ -165,6 +172,13 @@ defmodule VenanzioWeb.SessionChannel do
         end
 
       assign(socket, :bridge, bridge)
+    end
+  end
+
+  defp wire_bridge_to_session(bridge, session_id) do
+    case GameSession.lookup(session_id) do
+      {:ok, game_pid} -> WebRTCBridge.set_game_session_pid(bridge, game_pid)
+      _ -> :ok
     end
   end
 end

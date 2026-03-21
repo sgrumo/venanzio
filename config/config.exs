@@ -15,7 +15,15 @@ config :venanzio,
   max_sessions_per_user: 1,
   max_sessions_per_node: 50,
   session_idle_timeout_ms: 300_000,
-  session_disconnect_grace_ms: 30_000
+  session_disconnect_grace_ms: 30_000,
+  default_bitrate: 3_000_000,
+  min_bitrate: 500_000,
+  max_bitrate: 5_000_000,
+  abr_interval_ms: 2_000,
+  abr_loss_threshold_increase: 1.0,
+  abr_loss_threshold_decrease: 5.0,
+  abr_increase_factor: 1.05,
+  abr_decrease_factor: 0.7
 
 # Configure the endpoint
 config :venanzio, VenanzioWeb.Endpoint,

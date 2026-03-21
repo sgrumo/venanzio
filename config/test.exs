@@ -41,4 +41,7 @@ config :venanzio,
   max_sessions_per_user: 2,
   max_sessions_per_node: 10,
   session_idle_timeout_ms: 500,
-  session_disconnect_grace_ms: 200
+  session_disconnect_grace_ms: 200,
+  abr_interval_ms: 100,
+  min_bitrate: 100_000,
+  max_bitrate: 5_000_000

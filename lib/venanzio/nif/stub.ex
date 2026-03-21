@@ -54,4 +54,18 @@ defmodule Venanzio.NIF.Stub do
     Logger.debug("NIF.Stub.inject_mouse display=:#{display} pos=(#{x},#{y}) button=#{button}")
     :ok
   end
+
+  @spec force_keyframe(reference()) :: :ok
+  @impl true
+  def force_keyframe(encoder) do
+    Logger.debug("NIF.Stub.force_keyframe encoder=#{inspect(encoder)}")
+    :ok
+  end
+
+  @spec set_encoder_bitrate(reference(), pos_integer()) :: :ok
+  @impl true
+  def set_encoder_bitrate(encoder, bitrate) do
+    Logger.debug("NIF.Stub.set_encoder_bitrate encoder=#{inspect(encoder)} bitrate=#{bitrate}")
+    :ok
+  end
 end

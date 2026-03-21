@@ -30,7 +30,8 @@ defmodule Venanzio.Gaming.GameSession do
     :started_at,
     :last_input_at,
     :connected,
-    :sink_generation
+    :sink_generation,
+    :current_bitrate
   ]
 
   @type t :: %__MODULE__{
@@ -51,7 +52,8 @@ defmodule Venanzio.Gaming.GameSession do
           started_at: integer() | nil,
           last_input_at: integer() | nil,
           connected: boolean(),
-          sink_generation: non_neg_integer()
+          sink_generation: non_neg_integer(),
+          current_bitrate: non_neg_integer()
         }
 
   # --- Client API ---
@@ -161,7 +163,8 @@ defmodule Venanzio.Gaming.GameSession do
           started_at: now,
           last_input_at: now,
           connected: sink_pid != nil,
-          sink_generation: 0
+          sink_generation: 0,
+          current_bitrate: @default_bitrate
         }
 
         {:ok, state, {:continue, :start_xvfb}}
@@ -315,6 +318,36 @@ defmodule Venanzio.Gaming.GameSession do
     nif = NIF.impl()
     nif.inject_mouse(state.display, x, y, button)
     {:noreply, touch_input(state)}
+  end
+
+  def handle_cast(:force_keyframe, state) do
+    Logger.debug("GameSession session=#{state.session_id} force_keyframe requested")
+
+    if state.encoder do
+      try do
+        NIF.impl().force_keyframe(state.encoder)
+      rescue
+        e -> Logger.warning("GameSession session=#{state.session_id} force_keyframe failed: #{inspect(e)}")
+      end
+    end
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:set_bitrate, bitrate}, state) do
+    Logger.info(
+      "GameSession session=#{state.session_id} bitrate change #{state.current_bitrate} -> #{bitrate}"
+    )
+
+    if state.encoder do
+      try do
+        NIF.impl().set_encoder_bitrate(state.encoder, bitrate)
+      rescue
+        e -> Logger.warning("GameSession session=#{state.session_id} set_encoder_bitrate failed: #{inspect(e)}")
+      end
+    end
+
+    {:noreply, %{state | current_bitrate: bitrate}}
   end
 
   def handle_cast({:inject_input, payload}, state) do

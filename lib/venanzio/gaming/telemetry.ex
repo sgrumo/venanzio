@@ -52,4 +52,32 @@ defmodule Venanzio.Gaming.Telemetry do
       %{session_id: session_id, old_state: old_state, new_state: new_state}
     )
   end
+
+  @spec rtcp_pli(String.t()) :: :ok
+  def rtcp_pli(session_id) do
+    :telemetry.execute([:venanzio, :rtcp, :pli], %{}, %{session_id: session_id})
+  end
+
+  @spec rtcp_nack(String.t(), non_neg_integer()) :: :ok
+  def rtcp_nack(session_id, nacked_count) do
+    :telemetry.execute(
+      [:venanzio, :rtcp, :nack],
+      %{nacked_count: nacked_count},
+      %{session_id: session_id}
+    )
+  end
+
+  @spec rtcp_receiver_report(String.t(), map()) :: :ok
+  def rtcp_receiver_report(session_id, metrics) do
+    :telemetry.execute([:venanzio, :rtcp, :receiver_report], metrics, %{session_id: session_id})
+  end
+
+  @spec bitrate_change(String.t(), non_neg_integer(), non_neg_integer()) :: :ok
+  def bitrate_change(session_id, old_bitrate, new_bitrate) do
+    :telemetry.execute(
+      [:venanzio, :rtcp, :bitrate_change],
+      %{old_bitrate: old_bitrate, new_bitrate: new_bitrate},
+      %{session_id: session_id}
+    )
+  end
 end

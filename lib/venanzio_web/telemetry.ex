@@ -97,6 +97,27 @@ defmodule VenanzioWeb.Telemetry do
         measurement: fn _measurements -> 1 end
       ),
 
+      # RTCP / ABR Metrics
+      counter("venanzio.rtcp.pli.count",
+        event_name: [:venanzio, :rtcp, :pli],
+        measurement: fn _m -> 1 end,
+        description: "Number of PLI requests received"
+      ),
+      sum("venanzio.rtcp.nack.nacked_count",
+        description: "Total NACKed packet count"
+      ),
+      summary("venanzio.rtcp.receiver_report.fraction_lost",
+        description: "Fraction lost from receiver reports (0-255)"
+      ),
+      summary("venanzio.rtcp.receiver_report.rtt_ms",
+        description: "Round-trip time in milliseconds from receiver reports"
+      ),
+      counter("venanzio.rtcp.bitrate_change.count",
+        event_name: [:venanzio, :rtcp, :bitrate_change],
+        measurement: fn _m -> 1 end,
+        description: "Number of adaptive bitrate changes"
+      ),
+
       # VM Metrics
       summary("vm.memory.total", unit: {:byte, :kilobyte}),
       summary("vm.total_run_queue_lengths.total"),

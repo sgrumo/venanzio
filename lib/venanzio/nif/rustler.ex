@@ -32,4 +32,12 @@ defmodule Venanzio.NIF.Rustler do
           :ok | {:error, term()}
   @impl true
   def inject_mouse(_display, _x, _y, _button), do: :erlang.nif_error(:nif_not_loaded)
+
+  @spec force_keyframe(reference()) :: :ok | {:error, term()}
+  @impl true
+  def force_keyframe(_encoder), do: :erlang.nif_error(:nif_not_loaded)
+
+  @spec set_encoder_bitrate(reference(), pos_integer()) :: :ok | {:error, term()}
+  @impl true
+  def set_encoder_bitrate(_encoder, _bitrate), do: :erlang.nif_error(:nif_not_loaded)
 end

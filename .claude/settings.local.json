@@ -29,7 +29,9 @@
       "Bash(pkill -f beam.smp.*phx.server)",
       "Bash(MIX_ENV=dev mix run -e \":*)",
       "Bash(pkill -f \"beam.smp\")",
-      "Bash(pkill -9 -f \"beam.smp\")"
+      "Bash(pkill -9 -f \"beam.smp\")",
+      "Bash(python3 -c \"import json,sys; data=json.load\\(sys.stdin\\); print\\(data[0][''''text'''']\\)\")",
+      "Bash(git:*)"
     ]
   }
 }
