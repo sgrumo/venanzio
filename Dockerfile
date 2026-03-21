@@ -18,6 +18,9 @@ RUN apt-get update && apt-get install -y \
     libxext-dev \
     # H.264 encoder libraries
     libx264-dev \
+    # OpenSSL + libsrtp for ex_webrtc/ex_dtls
+    libssl-dev \
+    libsrtp2-dev \
     # FFmpeg
     ffmpeg \
     # Test game
@@ -49,4 +52,4 @@ ENV PATH="/usr/games:${PATH}"
 
 EXPOSE 4000
 
-CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x720x24 & export DISPLAY=:99 && openbox & mix phx.server"]
+CMD ["mix", "phx.server"]

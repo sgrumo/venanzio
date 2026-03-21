@@ -61,3 +61,18 @@ config :phoenix, :stacktrace_depth, 20
 
 # Initialize plugs at runtime for faster development compilation
 config :phoenix, :plug_init_mode, :runtime
+
+# Use dev token verifier (accepts "test-token")
+config :venanzio, token_verifier: Venanzio.Auth.DevTokenVerifier
+
+# Use real Rust NIFs in dev (Docker has Xvfb + X11 libs)
+config :venanzio, nif_module: Venanzio.NIF.Rustler
+
+# ICE config for Docker dev — fixed UDP port range
+# Rewrite server ICE candidates to 127.0.0.1 so the browser connects
+# through Docker's UDP port forwarding (50000-50020)
+config :venanzio,
+  ice_config: [
+    ice_port_range: 50000..50020
+  ],
+  ice_rewrite_ip: "127.0.0.1"

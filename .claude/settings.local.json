@@ -19,7 +19,10 @@
       "WebFetch(domain:hexdocs.pm)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "WebFetch(domain:api.github.com)",
-      "WebSearch"
+      "WebSearch",
+      "WebFetch(domain:docs.rs)",
+      "Bash(curl -s http://localhost:4000/index.html)",
+      "Bash(curl -s http://localhost:4000/js/app.js)"
     ]
   }
 }

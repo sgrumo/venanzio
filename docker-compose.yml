@@ -3,6 +3,7 @@ services:
     build: .
     ports:
       - "4000:4000"
+      - "50000-50020:50000-50020/udp"
     environment:
       DATABASE_URL: ecto://postgres:postgres@postgres/venanzio_dev
       SECRET_KEY_BASE: dev-only-secret-key-base-that-is-at-least-64-bytes-long-for-phoenix
@@ -13,10 +14,7 @@ services:
       postgres:
         condition: service_healthy
     command: >
-      sh -c "Xvfb :99 -screen 0 1280x720x24 &
-             export DISPLAY=:99 &&
-             openbox &
-             mix ecto.setup &&
+      sh -c "mix ecto.setup &&
              mix phx.server"
 
   postgres:
