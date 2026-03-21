@@ -14,41 +14,13 @@ defmodule VenanzioWeb.SessionChannel do
     game = Map.get(params, "game", "xterm")
     Logger.info("SessionChannel join session=#{session_id} user=#{socket.assigns.user_id} game=#{game}")
 
-    # Start WebRTC bridge (notify_pid = this channel process for ICE candidates)
-    {:ok, bridge} =
-      WebRTCBridge.start_link(%{
-        session_id: session_id,
-        notify_pid: self()
-      })
+    socket =
+      socket
+      |> assign(:session_id, session_id)
+      |> assign(:game, game)
+      |> assign(:bridge, nil)
 
-    # Start game session with bridge as the video sink
-    case Gaming.start_session(%{session_id: session_id, game: game, sink_pid: bridge}) do
-      {:ok, _pid} ->
-        Logger.info("SessionChannel session=#{session_id} started")
-
-        socket =
-          socket
-          |> assign(:session_id, session_id)
-          |> assign(:bridge, bridge)
-
-        {:ok, socket}
-
-      {:error, :conflict} ->
-        # Session already exists — join the existing one
-        Logger.info("SessionChannel session=#{session_id} joining existing")
-
-        socket =
-          socket
-          |> assign(:session_id, session_id)
-          |> assign(:bridge, bridge)
-
-        {:ok, socket}
-
-      {:error, reason} ->
-        Logger.error("SessionChannel session=#{session_id} start failed: #{inspect(reason)}")
-        GenServer.stop(bridge)
-        {:error, %{reason: "session_start_failed"}}
-    end
+    {:ok, socket}
   end
 
   @impl true
@@ -57,8 +29,11 @@ defmodule VenanzioWeb.SessionChannel do
           | {:noreply, Phoenix.Socket.t()}
   def handle_in("sdp_offer", %{"sdp" => sdp}, socket) do
     session_id = socket.assigns.session_id
-    bridge = socket.assigns.bridge
     Logger.debug("SessionChannel session=#{session_id} received sdp_offer")
+
+    # Create bridge + session on first sdp_offer (lazy init)
+    socket = ensure_session_started(socket)
+    bridge = socket.assigns.bridge
 
     case WebRTCBridge.set_remote_description(bridge, sdp) do
       {:ok, answer_json} ->
@@ -73,10 +48,12 @@ defmodule VenanzioWeb.SessionChannel do
 
   def handle_in("ice_candidate", %{"candidate" => candidate}, socket) do
     session_id = socket.assigns.session_id
-    bridge = socket.assigns.bridge
     Logger.debug("SessionChannel session=#{session_id} received ice_candidate")
 
-    WebRTCBridge.add_ice_candidate(bridge, candidate)
+    if bridge = socket.assigns.bridge do
+      WebRTCBridge.add_ice_candidate(bridge, candidate)
+    end
+
     {:noreply, socket}
   end
 
@@ -116,10 +93,45 @@ defmodule VenanzioWeb.SessionChannel do
       if Process.alive?(bridge), do: GenServer.stop(bridge)
     end
 
-    if session_id do
+    # Only stop the game session if this is a real disconnect (not a rejoin)
+    # The session will be cleaned up by idle timeout in Phase 7
+    if session_id && reason == {:shutdown, :closed} do
       Gaming.stop_session(session_id)
     end
 
     :ok
+  end
+
+  # --- Private ---
+
+  defp ensure_session_started(socket) do
+    if socket.assigns.bridge do
+      socket
+    else
+      session_id = socket.assigns.session_id
+      game = socket.assigns.game
+
+      # Start WebRTC bridge (notify_pid = this channel process)
+      {:ok, bridge} =
+        WebRTCBridge.start_link(%{
+          session_id: session_id,
+          notify_pid: self()
+        })
+
+      # Start game session with bridge as video sink
+      case Gaming.start_session(%{session_id: session_id, game: game, sink_pid: bridge}) do
+        {:ok, _pid} ->
+          Logger.info("SessionChannel session=#{session_id} session started")
+
+        {:error, :conflict} ->
+          Logger.info("SessionChannel session=#{session_id} session exists, updating sink")
+          GameSession.set_sink_pid(session_id, bridge)
+
+        {:error, reason} ->
+          Logger.error("SessionChannel session=#{session_id} session start failed: #{inspect(reason)}")
+      end
+
+      assign(socket, :bridge, bridge)
+    end
   end
 end

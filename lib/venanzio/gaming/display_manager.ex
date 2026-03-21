@@ -31,10 +31,16 @@ defmodule Venanzio.Gaming.DisplayManager do
   end
 
   defp next_available(allocated, candidate) do
-    if MapSet.member?(allocated, candidate) do
+    if MapSet.member?(allocated, candidate) or display_in_use?(candidate) do
       next_available(allocated, candidate + 1)
     else
       candidate
     end
+  end
+
+  # Check if an X11 socket already exists for this display number
+  # (e.g. from an orphaned Xvfb process or external Xvfb)
+  defp display_in_use?(display) do
+    File.exists?("/tmp/.X11-unix/X#{display}")
   end
 end

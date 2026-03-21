@@ -16,6 +16,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
     :session_id,
     :pc,
     :track,
+    :sender_id,
     :notify_pid,
     :seq_num,
     :timestamp,
@@ -27,6 +28,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
           session_id: String.t(),
           pc: pid() | nil,
           track: MediaStreamTrack.t() | nil,
+          sender_id: non_neg_integer() | nil,
           notify_pid: pid() | nil,
           seq_num: non_neg_integer(),
           timestamp: non_neg_integer(),
@@ -65,12 +67,18 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
     Logger.info("WebRTCBridge init session=#{session_id}")
 
-    {:ok, pc} = PeerConnection.start_link(controlling_process: self())
+    ice_opts = Application.get_env(:venanzio, :ice_config, [])
+
+    pc_opts =
+      [controlling_process: self()]
+      |> Keyword.merge(ice_opts)
+
+    {:ok, pc} = PeerConnection.start_link(pc_opts)
     Logger.debug("WebRTCBridge session=#{session_id} PeerConnection started pid=#{inspect(pc)}")
 
     track = MediaStreamTrack.new(:video)
-    {:ok, _sender} = PeerConnection.add_track(pc, track)
-    Logger.debug("WebRTCBridge session=#{session_id} video track added id=#{track.id}")
+    {:ok, sender} = PeerConnection.add_track(pc, track)
+    Logger.debug("WebRTCBridge session=#{session_id} video track added id=#{track.id} sender=#{sender.id}")
 
     ssrc = :rand.uniform(0xFFFFFFFF)
 
@@ -78,6 +86,7 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       session_id: session_id,
       pc: pc,
       track: track,
+      sender_id: sender.id,
       notify_pid: notify_pid,
       seq_num: 0,
       timestamp: 0,
@@ -98,6 +107,9 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       :ok ->
         {:ok, answer} = PeerConnection.create_answer(state.pc)
         :ok = PeerConnection.set_local_description(state.pc, answer)
+
+        # Select H264 codec for sending
+        select_h264_codec(state.pc, state.sender_id, state.session_id)
 
         answer_json = SessionDescription.to_json(answer)
         Logger.debug("WebRTCBridge session=#{state.session_id} answer created")
@@ -134,7 +146,8 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
   @impl true
   def handle_info({:nal_units, nals, _timestamp}, state) do
-    if state.connection_state == :connected do
+    if state.connection_state in [:connected, :completed] do
+      Logger.debug("WebRTCBridge session=#{state.session_id} sending #{length(nals)} NALs via RTP seq=#{state.seq_num}")
       state = send_nals(nals, state)
       {:noreply, state}
     else
@@ -153,7 +166,11 @@ defmodule Venanzio.Gaming.WebRTCBridge do
     Logger.debug("WebRTCBridge session=#{state.session_id} local ICE candidate generated")
 
     if state.notify_pid do
-      candidate_json = ICECandidate.to_json(candidate)
+      candidate_json =
+        candidate
+        |> ICECandidate.to_json()
+        |> maybe_rewrite_candidate_ip()
+
       send(state.notify_pid, {:ice_candidate, state.session_id, candidate_json})
     end
 
@@ -213,10 +230,31 @@ defmodule Venanzio.Gaming.WebRTCBridge do
 
   # --- Internal ---
 
+  defp select_h264_codec(pc, sender_id, session_id) do
+    transceivers = PeerConnection.get_transceivers(pc)
+
+    h264 =
+      transceivers
+      |> Enum.flat_map(fn tr -> tr.codecs end)
+      |> Enum.find(fn codec -> String.contains?(codec.mime_type, "H264") end)
+
+    case h264 do
+      nil ->
+        Logger.warning("WebRTCBridge session=#{session_id} no H264 codec available")
+
+      codec ->
+        Logger.info("WebRTCBridge session=#{session_id} selected codec: #{codec.mime_type} pt=#{codec.payload_type}")
+        PeerConnection.set_sender_codec(pc, sender_id, codec)
+    end
+  end
+
   defp send_nals(nals, state) do
     Enum.reduce(nals, state, fn nal, acc ->
+      # Rust NIF returns Vec<u8> as a list of integers — convert to binary
+      nal_binary = if is_list(nal), do: :erlang.list_to_binary(nal), else: nal
+
       packet =
-        ExRTP.Packet.new(nal,
+        ExRTP.Packet.new(nal_binary,
           payload_type: 96,
           sequence_number: acc.seq_num,
           timestamp: acc.timestamp,
@@ -229,5 +267,30 @@ defmodule Venanzio.Gaming.WebRTCBridge do
       %{acc | seq_num: rem(acc.seq_num + 1, 0x10000)}
     end)
     |> then(fn acc -> %{acc | timestamp: acc.timestamp + @ticks_per_frame} end)
+  end
+
+  # In Docker on macOS, the container's internal IP (172.x.x.x) isn't reachable
+  # from the host. When ice_rewrite_ip is configured, replace the candidate IP
+  # with the configured address (typically "127.0.0.1") so the browser connects
+  # through Docker's port forwarding.
+  defp maybe_rewrite_candidate_ip(%{"candidate" => sdp} = json) do
+    case Application.get_env(:venanzio, :ice_rewrite_ip) do
+      nil ->
+        json
+
+      rewrite_ip ->
+        Logger.debug("WebRTCBridge rewrite input: #{sdp}")
+
+        # Replace IP in "candidate:... <ip> <port> typ host ..." format
+        rewritten =
+          Regex.replace(
+            ~r/(candidate:\S+ \d+ (?:udp|UDP) \d+) \S+ (\d+ typ host)/,
+            sdp,
+            "\\1 #{rewrite_ip} \\2"
+          )
+
+        Logger.debug("WebRTCBridge rewrite output: #{rewritten}")
+        %{json | "candidate" => rewritten}
+    end
   end
 end

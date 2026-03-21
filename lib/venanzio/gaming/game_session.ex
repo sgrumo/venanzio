@@ -78,6 +78,17 @@ defmodule Venanzio.Gaming.GameSession do
     end
   end
 
+  @spec set_sink_pid(String.t(), pid()) :: :ok | {:error, :not_found}
+  def set_sink_pid(session_id, sink_pid) do
+    case lookup(session_id) do
+      {:ok, pid} ->
+        GenServer.call(pid, {:set_sink_pid, sink_pid})
+
+      error ->
+        error
+    end
+  end
+
   @spec lookup(String.t()) :: {:ok, pid()} | {:error, :not_found}
   def lookup(session_id) do
     case Registry.lookup(Venanzio.SessionRegistry, session_id) do
@@ -133,7 +144,22 @@ defmodule Venanzio.Gaming.GameSession do
     Logger.debug("GameSession session=#{state.session_id} Xvfb port=#{inspect(xvfb_port)}, waiting 100ms for socket")
 
     # Give Xvfb a moment to create the socket
-    Process.sleep(100)
+    Process.sleep(200)
+
+    # Start a window manager on this display (needed for xdotool window activation)
+    case System.find_executable("openbox") do
+      nil ->
+        Logger.debug("GameSession session=#{state.session_id} openbox not found, skipping")
+
+      openbox_path ->
+        Port.open(
+          {:spawn_executable, openbox_path},
+          [:binary, :exit_status, env: [{~c"DISPLAY", String.to_charlist(display_str)}]]
+        )
+
+        Logger.debug("GameSession session=#{state.session_id} openbox started on #{display_str}")
+        Process.sleep(100)
+    end
 
     {:noreply, %{state | xvfb_port: xvfb_port}, {:continue, :start_game}}
   end
@@ -174,6 +200,11 @@ defmodule Venanzio.Gaming.GameSession do
 
   @impl true
   def handle_call(:get_state, _from, state), do: {:reply, state, state}
+
+  def handle_call({:set_sink_pid, sink_pid}, _from, state) do
+    Logger.info("GameSession session=#{state.session_id} sink_pid updated to #{inspect(sink_pid)}")
+    {:reply, :ok, %{state | sink_pid: sink_pid}}
+  end
 
   @impl true
   def handle_cast({:inject_input, %{"type" => "keydown", "keycode" => keycode}}, state) do
