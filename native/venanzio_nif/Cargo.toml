@@ -12,3 +12,4 @@ crate-type = ["cdylib"]
 rustler = "0.36"
 x11 = { version = "2", features = ["xlib", "xtest"] }
 openh264 = "0.6"
+audiopus = "0.3.0-rc.0"
